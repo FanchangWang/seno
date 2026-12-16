@@ -1,0 +1,34 @@
+# 全局：自动识别文本文件，工作区统一 LF
+* text=auto eol=lf
+
+# 源码与文档
+*.go    text eol=lf
+*.md    text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.json  text eol=lf
+*.txt   text eol=lf
+*.sh    text eol=lf
+Makefile text eol=lf
+Dockerfile text eol=lf
+
+# Windows 专用脚本保留 CRLF
+*.ps1   text eol=crlf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# 二进制
+*.dat   binary
+*.db    binary
+*.mmdb  binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.woff  binary
+*.woff2 binary
+
+# 归档文件
+*.zip   binary
+*.gz    binary

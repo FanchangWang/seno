@@ -1,0 +1,9 @@
+# 规则集数据源。只配置来源，不逐项声明类别——类别由规则里的名字决定，按需物化。
+version: 1
+
+refresh_interval: 168h
+
+geosite_url: https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat
+# 只用 cn + private 两个分类的精简包（约 290KB）。完整 geoip.dat 有 23MB，
+# 在加速源上要下三分钟，启动页没法等；模板规则也只用到 cn / private。
+geoip_url:   https://github.com/Loyalsoldier/geoip/releases/latest/download/geoip-only-cn-private.dat

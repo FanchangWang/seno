@@ -1,0 +1,64 @@
+# seno 配置示例。复制为 config/config.yaml 后修改；
+# 真实配置含 token 与节点凭据，已被 .gitignore 排除。
+version: 1
+
+listen:
+  mixed: "0.0.0.0:7890"     # HTTP 与 SOCKS5 共用
+  api: "127.0.0.1:9090"
+  api_token: ""             # 本机访问永远免填；开放给局域网/公网时设一个，其他设备要填它才能改配置；外网来源没配 Token 会被直接拒绝
+
+dns:
+  enable_ipv6: false
+  servers: ["223.5.5.5", "119.29.29.29"]
+  timeout: 3s
+  fake_ip_range: "198.18.0.0/16"
+  # 为空表示不监听；TUN 模式留空会自动监听"本机出口 IP:53"，
+  # 也可显式写 0.0.0.0:53 / 192.168.1.10:53，客户端把 DNS 指向它即可。
+  listen: ""
+
+tun:
+  enabled: false
+  name: seno0
+  address: "198.19.0.1/30"   # TUN 自身地址，不能落在 fake_ip_range 内
+  address6: "fd00::1/126"    # dns.enable_ipv6=true 时启用；IPv6 目标走真实地址
+  mtu: 1500
+  auto_route: true
+  stack: gvisor              # gvisor | mips
+  direct_interface: auto
+  direct_mark: 0x2333
+
+probe:
+  default_interval: 10m
+  concurrency: 4
+  max_paths_per_target: 64
+  # 下载测速单次读取上限，支持 b / k / m / g 后缀（1024 进制），
+  # 写 5242880 和写 5MB 等价；目标的 download_bytes 优先于它。
+  max_bytes: 5MB
+  timeout: 30s
+  stale_after: 30m
+
+runtime:
+  dial_retry: 2
+  breaker_failures: 3
+  breaker_cooldown: 10m
+
+log:
+  level: info
+  max_size_mb: 10
+  max_files: 3
+  dir: logs
+  # 每条连接一行访问日志：host / 规则 / 目标 / 节点 / 耗时。
+  # 关闭后只在某域名的节点发生变化时记录一条。
+  access: true
+  # 同时输出到标准错误，前台运行 `seno serve` 能直接看到日志。
+  console: true
+
+storage:
+  path: data/seno.db
+  retention_days: 7
+
+fetch:
+  # GitHub 加速前缀：命中 github.com / *.githubusercontent.com 等域名时，
+  # 实际请求变为 <前缀>/<原始完整URL>。留空表示直连。
+  # 环境变量 SENO_GITHUB_MIRROR 优先于此项。
+  github_mirror: ""          # 例：https://gh-proxy.org

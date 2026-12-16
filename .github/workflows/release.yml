@@ -1,0 +1,65 @@
+name: Release
+
+# 只认 tag：v1.2.3。分支推送不触发，避免把半成品打成 release。
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 检查 tag 格式
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "tag 必须是 vX.Y.Z，收到 $tag" >&2; exit 1 ;;
+          esac
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # 发布前先跑一遍单测：编得出来但逻辑坏掉的包，不该被发出去。
+      - name: 测试
+        run: go test ./internal/... -count=1 -timeout 10m
+
+      # 脚本里已经带好了 -tags with_gvisor（TUN 的协议栈就靠它），
+      # 这里只把版本号传进去，保证 seno version 与 tag 一致。
+      - name: 构建
+        run: VERSION="${GITHUB_REF_NAME}" ./scripts/build.sh all
+
+      - name: 生成校验和
+        run: |
+          cd dist
+          sha256sum seno-* > sha256sums.txt
+          cat sha256sums.txt
+
+      - name: 创建或更新 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # install.sh 也一起发出去：新机器只要这一个文件就能装、能升级、能卸。
+          # 同一个 tag 重推（改完代码重打 tag）时 release 已经存在，
+          # 直接 upload --clobber 覆盖资产，别让工作流因为"已存在"失败。
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME 已存在，覆盖资产"
+            gh release upload "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber \
+              dist/seno-* dist/sha256sums.txt scripts/install.sh
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes \
+              dist/seno-* dist/sha256sums.txt scripts/install.sh
+          fi

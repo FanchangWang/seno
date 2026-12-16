@@ -1,0 +1,29 @@
+version: 1
+
+sources:
+  # ipupdate 仓库：仓库根目录的 clash/、xray/、hysteria/ 等都是历史归档（多半已失效），
+  # 官方在维护的活跃节点集在 backup/img/1/2/ipp/，所以用 path 限定采集范围。
+  # 若哪天官方换目录，删掉 path 会退回"全仓库扫描"，但节点池里会混进大批死节点。
+  - id: ipupdate
+    type: archive
+    url: https://gitlab.com/free9999/ipupdate/-/archive/master/ipupdate-master.zip?ref_type=heads
+    path: backup/img/1/2/ipp
+    interval: 6h
+    enabled: true
+    dialects:
+      - clash.meta2
+      - hysteria
+      - hysteria2
+      - mieru
+      - xray
+      - singbox
+      - quick
+
+  # 示例：订阅一份 Clash/mihomo 配置或 URI 列表（raw 类型两者都支持）。
+  # 换掉 url 即可启用；GitHub 地址会自动走 fetch.github_mirror 加速。
+  - id: my-subscription
+    type: raw
+    url: https://example.com/your-subscribe-url
+    interval: 6h
+    enabled: false
+    on_missing: keep

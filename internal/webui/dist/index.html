@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Seno</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-logo" id="brand-logo"></span>
+      <span class="brand-name">Seno</span>
+      <span class="brand-ver" id="brand-ver"></span>
+      <span class="brand-health" id="health-dot"></span>
+    </div>
+    <nav id="nav"></nav>
+    <div class="side-foot" id="side-foot">
+      <button class="tok-chip" id="token-btn" type="button">
+        <span class="dot"></span><span id="tok-label">API Token</span>
+      </button>
+    </div>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="modal" id="token-modal" hidden>
+  <form class="modal-card" id="token-form">
+    <h2 id="token-title">API Token</h2>
+    <p class="muted" id="token-desc"></p>
+    <div class="ctl-row">
+      <input id="token-input" type="password" autocomplete="off" placeholder="在系统设置里生成的 Token">
+      <button type="button" class="ghost icon-btn" id="token-eye" data-eye="token-input" title="显示" aria-label="显示">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-eye"></use></svg>
+      </button>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="ghost" id="token-go" style="margin-right:auto" hidden>去设置</button>
+      <button type="button" class="ghost" id="token-cancel">取消</button>
+      <button type="submit" class="primary">保存</button>
+    </div>
+  </form>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

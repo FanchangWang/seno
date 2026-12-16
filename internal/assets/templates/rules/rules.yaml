@@ -1,0 +1,39 @@
+# 出厂规则集。规则是一个有序数组，顺序即优先级，第一条匹配生效。
+# 排列思路：内网/本机相关的最先挡住；接着是「先生效」——按服务分流（Gemini / GitHub / X /
+# YouTube / Telegram 各走各自的目标）；再往下是「后生效」——内置的国内直连与非国内代理基线；
+# 最后 final 收尾。
+#
+# 硬性要求（改顺序前先看）：
+#   1. geosite:geolocation-!cn 必须排在需要 resolve 的 geoip 规则之前，否则每个非 cn 域名都会先解析一次。
+#   2. final 必须排在最后。
+#
+# 哪些不能动：
+#   - private / private-ip：系统规则，页面里固定最前，删不掉也移不走。
+#   - final：兜底，固定最后。能改动作，不能删、不能挪。
+#
+# 其余都是普通规则：下面的七条（apple@cn / google@cn / microsoft@cn / category-games@cn /
+# cn / geolocation-!cn / cn-ip）只是出厂预置的国内直连与非国内代理基线，
+# 写进这个文件之后就能随便改、改名、删掉或挪到「先生效」，程序不会把它们补回来。
+# 按服务分流那几条带 group: top，就是页面上的「先生效」。
+version: 1
+
+rules:
+  - { name: private,       match: { type: geosite, value: private },                action: direct }
+  - { name: private-ip,    match: { type: geoip,   value: private, resolve: false }, action: direct }
+
+  - { name: gemini,        match: { type: geosite, value: google-gemini },          action: gemini,   group: top }
+  - { name: github,        match: { type: geosite, value: [github, github-copilot] }, action: github, group: top }
+  - { name: x,             match: { type: domain,  value: x.com },                  action: xage,     group: top }
+  - { name: xvideo,        match: { type: geosite, value: twitter },                action: xvideo,   group: top }
+  - { name: ytb,           match: { type: geosite, value: youtube },                action: ytb,      group: top }
+  - { name: telegram-site, match: { type: geosite, value: telegram },               action: telegram, group: top }
+  - { name: telegram-ip,   match: { type: geoip,   value: telegram },               action: telegram, group: top }
+
+  - { name: apple-cn,      match: { type: geosite, value: "apple@cn" },             action: direct }
+  - { name: google-cn,     match: { type: geosite, value: "google@cn" },            action: direct }
+  - { name: microsoft-cn,  match: { type: geosite, value: "microsoft@cn" },         action: direct }
+  - { name: games-cn,      match: { type: geosite, value: "category-games@cn" },    action: direct }
+  - { name: cn-site,       match: { type: geosite, value: cn },                     action: direct }
+  - { name: non-cn,        match: { type: geosite, value: "geolocation-!cn" },      action: proxy }
+  - { name: cn-ip,         match: { type: geoip,   value: cn, resolve: true },      action: direct }
+  - { name: final,         match: { type: final },                                  action: proxy }

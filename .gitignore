@@ -1,0 +1,52 @@
+# ---- 构建产物 ----
+/bin/
+/dist/
+/build/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/seno
+
+# ---- 运行期数据（含节点凭据与探测历史，绝不入库）----
+# config/ 是安装目录里的运行期根：配置、规则、来源、数据库、日志都落在这里。
+# 仓库只保留 config/config.example.yaml 一份样例，其余一律忽略；
+# rules/ 与 sources/ 的出厂模板在 internal/assets/templates/，首次启动自动铺开。
+/data/
+/logs/
+/nodes/
+/config/data/
+/config/logs/
+/config/tmp/
+/config/rules/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# ---- 含凭据的配置：仓库只保留 *.example.yaml 样例 ----
+# 真实配置里有 API token 与订阅地址。
+/config/config.yaml
+/config/sources/
+.env
+.env.*
+
+# ---- 临时文件 ----
+/tmp/*
+!/tmp/.gitkeep
+# 写入配置时留下的上一版备份（规则写坏了可以手工拿回来）
+/config/**/*.bak
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---- Go ----
+*.coverprofile
+coverage.txt
+vendor/
