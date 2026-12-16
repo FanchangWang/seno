@@ -29,10 +29,10 @@
 curl -fsSL https://github.com/FanchangWang/seno/releases/latest/download/install.sh | sudo sh
 ```
 
-国内直连 GitHub 不稳定时，脚本和二进制都走加速源，效果一样：
+国内直连 GitHub 不稳定时，改用加速镜像拿脚本（脚本下载二进制时也会自己依次换源）：
 
 ```sh
-curl -fsSL https://ghproxy.net/https://github.com/FanchangWang/seno/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://gh-proxy.org/https://github.com/FanchangWang/seno/releases/latest/download/install.sh | sudo sh
 ```
 
 **已经有脚本的机器**：

@@ -279,6 +279,13 @@ func Run(ctx context.Context, opt Options) (retErr error) {
 	// 节点来源（订阅源）管理器：Web UI 的来源页与手动刷新都走它。
 	srcMgr := newSourceManager(rt.cfg.Path("sources/sources.yaml"), rt.cfg.Data("tmp"), rt.pool, logger)
 
+	// 节点池有了新节点，存活结论就旧了：顺手把 204 那一轮提到队列前面。
+	// 不加这一下，新节点最长要等一个完整周期（10 分钟）才会出现在节点列表里。
+	srcMgr.SetOnNodesAdded(func(n int) {
+		logger.Info("来源拉到新节点，安排一次存活探测", "节点", n)
+		proxySrv.NudgeDefault()
+	})
+
 	// 探测把路径剔除时，挂在这些路径上的域名绑定要跟着松开：
 	// 否则域名会一直往一条已经不通过的线上打，直到 30 分钟绑定期满。
 	sched.SetOnDrop(func(target string, nodeIDs []string) {
@@ -414,7 +421,7 @@ func Run(ctx context.Context, opt Options) (retErr error) {
 	} else if n > 0 {
 		logger.Info("已恢复上次的探测结论", "paths", n)
 	}
-	// 预热任务要抢先入队：204 存活层排在所有周期任务之前，别被后面的任务插队。
+	// 预热要抢先入队：它就是存活层的首轮，排在所有周期任务之前，别被后面的任务插队。
 	warmDone := proxySrv.StartWarmup()
 	// 订阅源按各自的 interval 挂成周期任务，优先级低于存活层、高于业务目标：
 	// 节点池的输入得先到，后面的探测才有东西可测。

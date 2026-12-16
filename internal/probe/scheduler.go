@@ -64,6 +64,9 @@ type Scheduler struct {
 	// sigs 记录每个目标上一次生效的配置签名：只有真的改了 url/判定/档位等
 	// 才触发重探，保存规则或无关目标时不能把所有目标一起翻一遍。
 	sigs map[string]string
+	// warmup 是"存活层首轮跑完"的信号，启动流程靠它放行代理请求。
+	// 预热就是 default 自己的首轮周期任务，不再另起一条一次性任务。
+	warmup chan struct{}
 	// paused 为真时周期轮次自动跳过（内存看门狗触发降级时用），手动触发仍然生效。
 	paused atomic.Bool
 	// onDrop 在本轮结论落地后通知"哪些路径被剔除了"：
@@ -130,17 +133,20 @@ func (s *Scheduler) Start(ctx context.Context) {
 	s.mu.Unlock()
 
 	for name := range s.targets() {
-		s.startLoop(ctx, name)
+		s.startLoop(ctx, name, false)
 	}
 	// 队列自己一条 goroutine：所有任务串行，不会互相抢带宽。
 	go s.queue.Start(ctx)
 }
 
 // startLoop 把一个目标注册进调度队列（已存在则跳过）。
-func (s *Scheduler) startLoop(ctx context.Context, name string) {
+// immediate 为真时首轮不看"上次结论还差多久"，立刻到期（启动预热用）。
+func (s *Scheduler) startLoop(ctx context.Context, name string, immediate bool) {
 	// remaining 自己会拿读锁，必须在持写锁之前算。
 	delay := TriggerDebounce
-	if d, ok := s.remaining(name); ok {
+	if immediate {
+		delay = 0
+	} else if d, ok := s.remaining(name); ok {
 		delay = d
 	}
 	s.mu.Lock()
@@ -190,23 +196,39 @@ func (s *Scheduler) detail(name string) string {
 	return fmt.Sprintf("通过 %d 条", n)
 }
 
-// SubmitWarm 把存活层的一轮全量探测作为一次性任务塞进队列，返回完成信号。
-// 启动预热用：必须在其它任务注册之前调用，否则队列会先挑到候选来源或业务目标，
-// 预热就排不到最前面了（优先级 0 只影响同时到期的任务）。
-func (s *Scheduler) SubmitWarm(name string) <-chan struct{} {
+// StartWarm 让存活层的第一轮立刻跑，返回这一轮跑完的信号。
+//
+// 预热以前是一条独立的一次性任务（probe:warm:default），default 的周期任务另有
+// 一份：周期任务的 Delay 在注册那一刻就按"上次结论还差多久到期"算死了，预热跑完
+// 只刷新结论，不会重排它，于是启动几分钟后同一个目标又整轮跑一遍，白烧一次带宽。
+// 现在预热就是 default 自己的首轮：一条任务、一个名字、跑完自然按 interval 排下一轮。
+//
+// 必须在 Start 之前调用：队列按优先级挑同时到期的任务，先入队才排得最前。
+func (s *Scheduler) StartWarm(name string) <-chan struct{} {
+	if s.target(name) == nil {
+		return nil
+	}
 	done := make(chan struct{})
-	ok := s.queue.Submit("probe:warm:"+name, sched.PriorityAlive, func(c context.Context) {
-		defer close(done)
-		s.RunOnce(c, name)
-	})
-	// Submit 只接一个裸函数，显示名回头补：预热是启动快照，时间轴上写清楚更有用。
-	if ok {
-		s.queue.SetLabel("probe:warm:"+name, "启动预热 · "+name)
-	}
-	if !ok {
-		close(done)
-	}
+	s.mu.Lock()
+	s.warmup = done
+	s.mu.Unlock()
+	s.startLoop(context.Background(), name, true)
 	return done
+}
+
+// finishWarm 在第一轮跑完后关掉预热信号（只关一次）。
+// 目标被删掉、被跳过这类情况也要关：启动流程等的是一个明确的"这轮结束了"。
+func (s *Scheduler) finishWarm(name string) {
+	if name != rule.DefaultTarget {
+		return
+	}
+	s.mu.Lock()
+	ch := s.warmup
+	s.warmup = nil
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
 }
 
 // priority 决定目标在队列里的位置：存活层最先，业务目标其次。
@@ -221,6 +243,7 @@ func (s *Scheduler) priority(name string) int {
 // runCycle 是队列里真正的一轮：够用就跳过，否则跑完整一轮。
 // 让路（有流量）与内存降级由队列统一处理，这里不再各自判。
 func (s *Scheduler) runCycle(ctx context.Context, name string) {
+	defer s.finishWarm(name)
 	t := s.target(name)
 	if t == nil {
 		s.log.Info("探测目标已移除，注销调度任务", "target", name)
@@ -251,7 +274,7 @@ func (s *Scheduler) Reconcile() {
 	tg := s.targets()
 	changed := s.changedTargets(tg)
 	for name := range tg {
-		s.startLoop(ctx, name)
+		s.startLoop(ctx, name, false)
 	}
 	// 目标被删掉后把调度任务一并注销，别留一条空转的周期任务。
 	s.mu.Lock()
@@ -489,7 +512,6 @@ func (s *Scheduler) ForceRescanTarget(name string) bool {
 	return true
 }
 
-// Trigger 让指定目标尽快跑一轮（去抖 2s）。目标不存在时忽略。
 // Trigger 让目标立刻跑一轮（手动"立即探测"），插队到所有周期任务之前。
 // 队列里还没有这个目标（刚热更新出来的）就先注册再插队。
 func (s *Scheduler) Trigger(name string) {
@@ -497,8 +519,22 @@ func (s *Scheduler) Trigger(name string) {
 		return
 	}
 	if !s.queue.Trigger(name) {
-		s.startLoop(s.sctx, name)
+		// 新目标的循环还没注册：先注册（不强制立即跑），再插队，
+		// 免得"注册"这一步按 remaining 把这次手动触发推迟到下一个周期。
+		s.startLoop(s.sctx, name, true)
 		s.queue.Trigger(name)
+	}
+}
+
+// Nudge 把目标的下一次探测提前到"现在"，但不插队（让路规则不变）：
+// 节点池新进了路径，存活结论就旧了，不提前的话新节点要等一个完整周期才出现在列表里。
+func (s *Scheduler) Nudge(name string) {
+	if s.target(name) == nil {
+		return
+	}
+	if !s.queue.Nudge(name) {
+		// 队列里还没有这个目标的循环，按"立即跑一轮"注册即可。
+		s.startLoop(s.sctx, name, true)
 	}
 }
 

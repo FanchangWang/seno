@@ -236,17 +236,26 @@ func (s *Server) sweep() {
 	}
 }
 
-// StartWarmup 把存活层的预热任务同步塞进调度队列，返回完成信号。
+// StartWarmup 让存活层的第一轮立刻跑，返回完成信号。
 //
-// 必须由启动流程在注册其它周期任务（节点目标探测）之前调用：
-// 队列是"按优先级挑同时到期的任务"，谁先入队谁先被挑到。预热晚一步注册，
-// 候选来源那 4 秒就会插在 204 前面。
+// 预热就是 default 自己的首轮周期任务，不是另起的一条一次性任务：
+// 分成两条时，周期任务的到期时间在注册那一刻就算死了，预热跑完不会重排它，
+// 启动几分钟后会再整轮跑一遍。必须在注册其它周期任务之前调用，先入队才排最前。
 func (s *Server) StartWarmup() <-chan struct{} {
 	if s.engine.Targets()[rule.DefaultTarget] == nil {
 		return nil
 	}
 	s.warming.Store(true)
-	return s.prober.SubmitWarm(rule.DefaultTarget)
+	return s.prober.StartWarm(rule.DefaultTarget)
+}
+
+// NudgeDefault 把存活层（default）的下一轮提前到"现在"，但仍按排队规则让路。
+// 用在"节点池刚进了新节点"这种场合：没有 204 结论的节点不可用，不能等一个完整周期。
+func (s *Server) NudgeDefault() {
+	if s.engine.Targets()[rule.DefaultTarget] == nil {
+		return
+	}
+	s.prober.Nudge(rule.DefaultTarget)
 }
 
 // Warmup 等预热那一轮跑完（最多 90 秒），期间端口正常监听，

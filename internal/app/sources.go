@@ -38,6 +38,9 @@ type sourceManager struct {
 	mu   sync.Mutex
 	last map[string]source.State
 	q    *sched.Queue // 非空时，来源的增删改会重挂周期任务
+	// onAdd 在"这一轮拉到了新节点"时回调，用来把存活探测提前。
+	// 新节点没有 204 结论就等于不存在，不提前就白等一个完整周期。
+	onAdd func(int)
 	// mounted 是已经挂到调度器上的任务名，resync 靠它找出"配置里已经删掉"的。
 	mounted map[string]bool
 }
@@ -124,7 +127,22 @@ func (m *sourceManager) Refresh(ctx context.Context, id string) (string, error) 
 	if ran == 0 {
 		return "", fmt.Errorf("没有匹配的来源")
 	}
+	if added > 0 {
+		m.mu.Lock()
+		hook := m.onAdd
+		m.mu.Unlock()
+		if hook != nil {
+			hook(added)
+		}
+	}
 	return fmt.Sprintf("已刷新 %d 个来源，新增 %d 个节点", ran, added), nil
+}
+
+// SetOnNodesAdded 注册"拉到新节点"的回调。启动时注入一次，之后只在 Refresh 里调用。
+func (m *sourceManager) SetOnNodesAdded(f func(int)) {
+	m.mu.Lock()
+	m.onAdd = f
+	m.mu.Unlock()
 }
 
 // humanInterval 把 6h0m0s 这种字符串压成人话（6h / 30m / 90s），给来源页直接显示。

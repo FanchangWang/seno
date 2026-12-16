@@ -181,16 +181,6 @@ func (q *Queue) Has(name string) bool {
 	return ok
 }
 
-// SetLabel 给已注册的任务补一个显示名。Submit 只接一个裸函数，
-// 一次性任务（启动预热）要显示中文名就靠它补。
-func (q *Queue) SetLabel(name, label string) {
-	q.mu.Lock()
-	if e, ok := q.jobs[name]; ok {
-		e.job.Label = label
-	}
-	q.mu.Unlock()
-}
-
 // Trigger 把任务提前到"现在"并插队。手动点"立即探测"走这里。
 // 它只改到期时间与 urgent 标记，不打断正在跑的那一条 —— 插队是"下一个就是它"。
 func (q *Queue) Trigger(name string) bool {
@@ -200,6 +190,24 @@ func (q *Queue) Trigger(name string) bool {
 		e.due = time.Now()
 		e.urgent = true
 		e.manual = true
+	}
+	q.mu.Unlock()
+	if ok {
+		q.signal()
+	}
+	return ok
+}
+
+// Nudge 把任务的下一次执行提前到"现在"，但不插队：仍然按优先级排队，
+// 也照样让路（有真实流量或内存降级时会等）。
+// 和 Trigger 的区别：Trigger 是用户手点、必须立刻跑；Nudge 是"结论该刷新了"的软信号，
+// 比如订阅源拉到了新节点 —— 新节点没有存活结论就等于不存在，不能等一个完整周期。
+func (q *Queue) Nudge(name string) bool {
+	q.mu.Lock()
+	e, ok := q.jobs[name]
+	// 正在跑的那条不碰：它跑完会按 fixed delay 自己排下一轮。
+	if ok && !e.running {
+		e.due = time.Now()
 	}
 	q.mu.Unlock()
 	if ok {
