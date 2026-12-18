@@ -21,6 +21,7 @@ import (
 
 	"github.com/FanchangWang/seno/internal/assets"
 	"github.com/FanchangWang/seno/internal/config"
+	"github.com/FanchangWang/seno/internal/rule"
 	"github.com/FanchangWang/seno/internal/source"
 	senotun "github.com/FanchangWang/seno/internal/tun"
 	"github.com/FanchangWang/seno/internal/webui"
@@ -49,6 +50,37 @@ type setupRequest struct {
 	BuiltinNodes bool     `json:"builtin_nodes"`
 	SubURLs      []string `json:"sub_urls"`
 	Manual       string   `json:"manual"`
+
+	// 服务分流：勾选要预置的出厂服务目标（对应的分流规则会一起增删）。
+	// 用指针区分"没传这个字段"（旧前端/脚本，保留全部出厂目标）与"传了空数组"（一个都不要）。
+	Targets *[]string `json:"targets"`
+}
+
+// setupService 是引导页「服务分流」一步可勾选的一项：一个出厂 target 及配套规则。
+type setupService struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Desc  string `json:"desc"`
+	Rules string `json:"rules"`
+}
+
+// setupServices 列出出厂模板里除 default 以外的服务目标，按使用场景分组排列：
+// AI 服务 → 开发工具 → 影音 → 社交与通讯，组内高频的在前。
+// 名字必须与 templates/rules/targets.yaml 一致（有单测盯着，改模板时别漏）。
+func setupServices() []setupService {
+	return []setupService{
+		// AI 服务
+		{Name: "gemini", Label: "Gemini", Desc: "让 Gemini 自己回答出口地区，过滤不支持的地区", Rules: "Google Gemini 相关域名走它"},
+		{Name: "chatgpt", Label: "ChatGPT", Desc: "按出口地区白名单过滤，减少风控页", Rules: "chatgpt.com、openai.com 等走它"},
+		// 开发工具
+		{Name: "github", Label: "GitHub", Desc: "检验页面可达，并下载 4 MiB 测试克隆与下载速度", Rules: "github.com、github-copilot 相关域名走它"},
+		// 影音
+		{Name: "youtube", Label: "YouTube", Desc: "校验页面可达，并下载 4 MiB 测速", Rules: "youtube 相关域名走它"},
+		// 社交与通讯（X 主站与图片视频挨着，方便对照）
+		{Name: "xage", Label: "X（主站）", Desc: "限定不会弹年龄墙的出口地区，附带页面校验", Rules: "x.com 走它"},
+		{Name: "xvideo", Label: "X（图片与视频）", Desc: "校验图片与视频 CDN 可通，并测 2 MiB 吞吐", Rules: "twitter 相关域名走它"},
+		{Name: "telegram", Label: "Telegram", Desc: "校验网页版可达与正文特征", Rules: "telegram 域名与客户端 IP 段走它"},
+	}
 }
 
 // builtinSourceID 是出厂模板里那条内置免费节点源的 id，
@@ -246,6 +278,7 @@ func setupHandler(cfgPath string, ws *webService, finish func(), extra func() ma
 			"tun":        senotun.Supported(),
 			"tun_reason": senotun.Reason(),
 		}
+		body["services"] = setupServices()
 		writeSetupJSON(w, http.StatusOK, body)
 	})
 
@@ -374,6 +407,11 @@ func setupHandler(cfgPath string, ws *webService, finish func(), extra func() ma
 			writeSetupJSON(w, http.StatusInternalServerError, map[string]string{"error": "写入节点来源失败: " + err.Error()})
 			return
 		}
+		// 引导页没勾的服务目标要连目标和配套规则一起删，避免规则引用不存在的目标。
+		if err := applySetupTargets(root, p); err != nil {
+			writeSetupJSON(w, http.StatusInternalServerError, map[string]string{"error": "写入服务分流失败: " + err.Error()})
+			return
+		}
 		// 面板端口：先把新监听准备好，响应发出去之后再切——在响应里把旧监听关掉
 		// 会把这次提交掐断，浏览器那边就成了"提交失败"。端口号没变（只是从回环放到
 		// 0.0.0.0）时不跳转，页面留在原地址，由启动进度页接着轮询。
@@ -482,12 +520,88 @@ func applySetupSources(root string, p setupRequest) error {
 	return source.Save(path, &source.File{Version: 1, Sources: out})
 }
 
+// applySetupTargets 按引导页「服务分流」的勾选裁剪出厂模板：
+// 没勾的 target 删掉，同时删掉 action 指向它的规则（x 规则引用 xage、
+// telegram-site/ip 引用 telegram 这类名字不一致的情况靠 action 匹配兜住）。
+// default 与 private/final、国内基线规则永远保留。
+//
+// 全选时不写任何文件：保留出厂模板里的注释，也让默认路径跟以前完全一致。
+func applySetupTargets(root string, p setupRequest) error {
+	if p.Targets == nil {
+		return nil
+	}
+	keep := map[string]bool{rule.DefaultTarget: true}
+	for _, n := range *p.Targets {
+		if n = strings.TrimSpace(n); n != "" {
+			keep[n] = true
+		}
+	}
+	dir := filepath.Join(root, "rules")
+	tpath := filepath.Join(dir, "targets.yaml")
+	rpath := filepath.Join(dir, "rules.yaml")
+
+	tf, err := rule.LoadTargets(tpath)
+	if err != nil {
+		return err
+	}
+	keptTargets := make([]rule.Target, 0, len(tf.Targets))
+	removed := map[string]bool{}
+	for _, t := range tf.Targets {
+		if t.Name == rule.DefaultTarget || keep[t.Name] {
+			keptTargets = append(keptTargets, t)
+			continue
+		}
+		removed[t.Name] = true
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	tf.Targets = keptTargets
+	if err := rule.ValidateTargetsFile(tf); err != nil {
+		return err
+	}
+
+	rf, err := rule.LoadRules(rpath)
+	if err != nil {
+		return err
+	}
+	keptRules := make([]rule.Rule, 0, len(rf.Rules))
+	for _, r := range rf.Rules {
+		// ReservedAction 是 direct / proxy 这类保留动作，不是目标名。
+		if !rule.ReservedAction(r.Action) && removed[r.Action] {
+			continue
+		}
+		keptRules = append(keptRules, r)
+	}
+	rf.Rules = keptRules
+	// 两份都改完再校验：规则里不能再有任何指向已删目标的 action。
+	if err := rule.ValidateRulesFile(rf, tf); err != nil {
+		return err
+	}
+
+	// 先写规则再写目标：万一中间失败，规则里不再引用已删目标，旧目标文件仍然合法，
+	// 不会留下"规则引用了不存在的目标"这种启动即报错的半截配置。
+	if err := rule.SaveRules(rpath, rf); err != nil {
+		return err
+	}
+	raw, err := yaml.Marshal(tf)
+	if err != nil {
+		return err
+	}
+	return writeSetupFileMode(tpath, raw, 0o644)
+}
+
 func writeSetupFile(path string, data []byte) error {
+	// 配置文件里有 API Token，只给属主读写。
+	return writeSetupFileMode(path, data, 0o600)
+}
+
+func writeSetupFileMode(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := os.WriteFile(tmp, data, perm); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

@@ -4,7 +4,7 @@
 
 跟 mihomo 这类工具的本质区别：**没有人工策略组**。一条路径属于哪个集合，完全由"它能不能通过某个检测条件"决定；你写的是检测目标和检查链，不是节点名字。
 
-当前版本 **v0.1.2**，面向 1 GB 内存级的小主机（armv7 / arm64 / amd64），Windows 上可用代理端口与 TUN。许可证 GPL-3.0。
+当前版本 **v0.2.0**，面向 1 GB 内存级的小主机（armv7 / arm64 / amd64），Windows 上可用代理端口与 TUN。许可证 GPL-3.0。
 
 ## 能做什么
 
@@ -39,7 +39,7 @@ curl -fsSL https://gh-proxy.org/https://github.com/FanchangWang/seno/releases/la
 
 ```sh
 sudo sh install.sh                 # 取最新 release，按 uname -m 自动选 amd64 / arm64 / armv7
-sudo sh install.sh -v v0.1.2       # 指定版本
+sudo sh install.sh -v v0.2.0       # 指定版本
 ```
 
 脚本会：从 GitHub Release 下载对应平台二进制（直连 GitHub，不通依次换 `gh-proxy.org`、`ghproxy.net`）→ 装到 `/opt/seno` → 写 systemd unit 并启动 → 预下载 `geosite.dat` / `geoip.dat` 到 `config/data`，省掉引导页里等十几 MB。
@@ -57,7 +57,7 @@ sudo sh scripts/install.sh -b dist/seno-linux-armv7
 
 ```sh
 sudo sh install.sh                 # 升到最新
-sudo sh install.sh -v v0.1.2       # 切到指定版本（回滚也是它）
+sudo sh install.sh -v v0.2.0       # 切到指定版本（回滚也是它）
 ```
 
 **卸载**：停服务、删 unit，默认保留 `config/`；连数据一起删加 `--purge`。
@@ -79,7 +79,7 @@ sudo sh install.sh --uninstall --purge
 http://127.0.0.1:9090      # 本机；远程访问用 ssh 端口转发，或先改监听地址
 ```
 
-引导页四步：端口 → 节点来源 → 探测与调度 → 确认。填完自动写盘并继续启动，不用重启进程。期间后台已经在预下载 geo 数据（`geosite.dat` / `geoip.dat`），进度实时显示。
+引导页五步：代理入口 → DNS 与 TUN → 节点来源 → 服务分流（可勾选要预置的出厂探测目标和配套规则，默认全选）→ 下载与日志。填完自动写盘并继续启动，不用重启进程。期间后台已经在预下载 geo 数据（`geosite.dat` / `geoip.dat`），进度实时显示。
 
 概览页会等第一轮探测出结论再放行——探测没跑完时节点可用性是空的，进去了也什么都干不了。
 

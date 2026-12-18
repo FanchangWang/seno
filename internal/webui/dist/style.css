@@ -685,6 +685,29 @@ button.alert-x:hover { opacity: 1; background: transparent; border: 0; }
 .setup-warm.warn .dot { background: var(--warn); animation: none; }
 /* 端口被系统占用时的自动替换说明：和 help 同字号，颜色提亮一档以便一眼看到。 */
 .port-hint { color: var(--warn); }
+/* 服务分流勾选列表：一行一个服务，勾选框 + 名称/用途/配套规则。 */
+.svc-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.field .svc-head > label { margin: 0; }
+.svc-head .inline { gap: 6px; }
+.svc-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.field .svc-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.field .svc-item:last-child { border-bottom: 0; }
+.field .svc-item:hover { background: rgba(111, 176, 255, .06); }
+.field .svc-item input[type="checkbox"] { width: 16px; height: 16px; margin: 2px 0 0; flex: none; }
+.svc-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.svc-name { font-weight: 600; }
+.svc-desc { font-size: 12px; color: var(--text-dim); }
+.svc-rules { font-size: 12px; color: var(--help); }
 /* 启动进度：一行一个阶段，左边状态点、中间名称、右边耗时，细节贴在名称后面。 */
 .boot-card { padding: 12px 16px; }
 /* 整体进度条：一行行状态点看不清"到底走完多少"，这里给一条实打实的比例。 */

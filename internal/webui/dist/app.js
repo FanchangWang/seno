@@ -2045,9 +2045,9 @@ async function settings() {
 /* ---------------- 规则 ---------------- */
 
 const MATCH_TYPES = [
-  { value: 'domain', label: '域名（含子域，可多个）' },
   { value: 'geosite', label: 'geosite 分类' },
   { value: 'geoip', label: 'geoip 分类' },
+  { value: 'domain', label: '域名（含子域，可多个）' },
   { value: 'ip_cidr', label: 'IP 段' },
   { value: 'final', label: '兜底（必须最后一条）' },
 ];
@@ -2970,12 +2970,12 @@ function setupView(st) {
         <div class="muted">没有找到配置文件，先完成基础设置。保存后会直接启动，无需手动重启。</div>
         <div class="setup-warm" id="setup-warm" hidden></div>
       </div>
-      <div class="steps"><span class="on"></span><span></span><span></span><span></span></div>
+      <div class="steps"><span class="on"></span><span></span><span></span><span></span><span></span></div>
       <div class="card" id="setup-card"></div>
       <div class="setup-actions">
         <button class="ghost" id="setup-prev">上一步</button>
         <div class="inline">
-          <span class="faint" id="setup-step-label">1 / 4</span>
+          <span class="faint" id="setup-step-label">1 / 5</span>
           <button class="primary" id="setup-next">下一步</button>
         </div>
       </div>
@@ -3001,12 +3001,16 @@ function setupView(st) {
     builtin: true,
     subs: '',
     manual: '',
+    // 服务分流：出厂服务目标默认全选；没传 targets 时保持空数组（后端视为不裁剪）。
+    targets: ((st && st.services) || []).map((s) => s.name),
     level: 'info',
     access: true,
     console: true,
     mirror: 'https://gh-proxy.org',
   };
 
+  // 服务分流可勾选的出厂服务目标（由后端按出厂模板给出，避免前后端各写一份名字）。
+  const setupServiceList = (st && st.services) || [];
   // 非 Linux 构建没有 TUN：把它画成不可选，别让用户选一个必然启动失败的项。
   const tunSupported = !(st && st.platform && st.platform.tun === false);
   const goos = (st && st.platform && st.platform.goos) || '';
@@ -3135,8 +3139,33 @@ function setupView(st) {
         <textarea id="s-manual" class="short" placeholder="ss://...&#10;vmess://...">${esc(draft.manual)}</textarea>
         <div class="help">一行一个，可留空；临时用几条节点时贴这里，之后能在来源页继续编辑。</div></div>`;
     }
+    if (setupStep === 4) {
+      return `
+        <h3 style="margin-top:0">4. 服务分流（可选）</h3>
+        <div class="field">
+          <div class="svc-head">
+            <label id="s-svc-count">预置服务</label>
+            <div class="inline">
+              <button type="button" class="ghost" id="s-svc-all">全选</button>
+              <button type="button" class="ghost" id="s-svc-none">全不选</button>
+            </div>
+          </div>
+          <div class="svc-list" id="s-svc-list">
+            ${setupServiceList.map((s) => `
+              <label class="svc-item">
+                <input type="checkbox" class="svc-check" value="${esc(s.name)}" ${draft.targets.includes(s.name) ? 'checked' : ''}>
+                <span class="svc-body">
+                  <span class="svc-name">${esc(s.label)}</span>
+                  <span class="svc-desc">${esc(s.desc)}</span>
+                  <span class="svc-rules">配套规则：${esc(s.rules)}</span>
+                </span>
+              </label>`).join('')}
+          </div>
+          <div class="help">默认全选，勾中的服务会同时配好探测目标和分流规则；不用的取消勾选，能省下探测流量。存活基线（default）始终保留。以后可以在「探测目标」「分流规则」里随时增删改。</div>
+        </div>`;
+    }
     return `
-      <h3 style="margin-top:0">4. 下载与日志</h3>
+      <h3 style="margin-top:0">5. 下载与日志</h3>
       <div class="field"><label for="s-mirror">GitHub 加速前缀</label>
         <input id="s-mirror" value="${esc(draft.mirror)}" placeholder="https://gh-proxy.org">
         <div class="help">第一次启动要下 20MB 左右的 geo 数据，内置节点也在 GitHub 上；国内直连常常卡住，这里已默认填好一个公共加速前缀，不想用可以清空。</div></div>
@@ -3171,6 +3200,10 @@ function setupView(st) {
       draft.builtin = $('#s-builtin').checked;
       draft.subs = $('#s-subs').value.trim();
       draft.manual = $('#s-manual').value.trim();
+    } else if (setupStep === 4) {
+      draft.targets = Array.from(document.querySelectorAll('#s-svc-list .svc-check'))
+        .filter((el) => el.checked)
+        .map((el) => el.value);
     } else {
       draft.mirror = $('#s-mirror').value.trim();
       draft.level = $('#s-level').value;
@@ -3191,12 +3224,12 @@ function setupView(st) {
         f.appendChild(d);
       }
     }
-    $('#setup-step-label').textContent = `${setupStep} / 4`;
+    $('#setup-step-label').textContent = `${setupStep} / 5`;
     document.querySelectorAll('.steps span').forEach((el, i) => {
       el.className = i < setupStep ? 'on' : '';
     });
     $('#setup-prev').style.visibility = setupStep === 1 ? 'hidden' : 'visible';
-    $('#setup-next').textContent = setupStep === 4 ? '保存并启动' : '下一步';
+    $('#setup-next').textContent = setupStep === 5 ? '保存并启动' : '下一步';
     // Token 一键生成：引导阶段手打一串随机字符纯属折磨。
     const gen = $('#s-token-gen');
     if (gen) gen.onclick = () => {
@@ -3232,6 +3265,20 @@ function setupView(st) {
       };
       tun.onchange = sync;
       sync();
+    }
+    // 服务分流：全选 / 全不选与已选计数。
+    const svcChecks = Array.from(document.querySelectorAll('#s-svc-list .svc-check'));
+    if (svcChecks.length) {
+      const syncSvcCount = () => {
+        const lbl = $('#s-svc-count');
+        if (lbl) lbl.textContent = `预置服务（已选 ${svcChecks.filter((c) => c.checked).length} / ${svcChecks.length}）`;
+      };
+      svcChecks.forEach((c) => c.addEventListener('change', syncSvcCount));
+      const all = $('#s-svc-all');
+      if (all) all.onclick = () => { svcChecks.forEach((c) => { c.checked = true; }); syncSvcCount(); };
+      const none = $('#s-svc-none');
+      if (none) none.onclick = () => { svcChecks.forEach((c) => { c.checked = false; }); syncSvcCount(); };
+      syncSvcCount();
     }
   };
 
@@ -3280,7 +3327,7 @@ function setupView(st) {
   $('#setup-next').onclick = async () => {
     readForm();
     const btn0 = $('#setup-next');
-    if (setupStep < 4) {
+    if (setupStep < 5) {
       // 第 1 步就把端口查掉：填完四页才说"端口用不了"、还得一路退回第一步改，
       // 是最容易让人放弃的体验。这里只试绑一下，不留占用。
       if (setupStep === 1) {
@@ -3335,6 +3382,8 @@ function setupView(st) {
           builtin_nodes: draft.builtin,
           sub_urls: draft.subs.split('\n').map((s) => s.trim()).filter(Boolean),
           manual: draft.manual,
+          // 只有后端确实给出了服务列表才传，避免老接口下传空数组把出厂目标全删光。
+          ...(setupServiceList.length ? { targets: draft.targets } : {}),
         }),
       }).then(async (r) => {
         const d = await r.json().catch(() => ({}));

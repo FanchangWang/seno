@@ -77,7 +77,7 @@ rules:
 
 探测目标只回答"到某个站点这条路径通不通、多快"，不管域名归谁；某个域名走哪个目标，一律由分流规则的 `match` 决定。两者不重叠，改一处不会悄悄影响另一处。
 
-出厂目标（GitHub / Gemini / X 看图 / X 视频 / YouTube / Telegram）见 [`internal/assets/templates/rules/targets.yaml`](../internal/assets/templates/rules/targets.yaml)。
+出厂目标（GitHub / Gemini / X 看图 / X 视频 / YouTube / Telegram / ChatGPT）见 [`internal/assets/templates/rules/targets.yaml`](../internal/assets/templates/rules/targets.yaml)。
 
 ## 4. 节点来源
 

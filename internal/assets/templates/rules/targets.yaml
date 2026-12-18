@@ -8,8 +8,12 @@
 # default 是内置基线，也就是"存活探测"：节点列表只显示通过它的路径。
 # 它优先问 Google（204 最快最稳），失败再问 CF 的 generate_204 —— 能过任意一个就算活着。
 #
-# 其余七个是"按服务分流"的出厂目标：GitHub / Gemini / X（看图帖）/ X（看视频）/
-# YouTube / Telegram / ChatGPT，每个都带自己那套判定，规则页里直接引用它们就行。
+# 其余七个是"按服务分流"的出厂目标，按使用场景分组排列：
+#   AI 服务：Gemini、ChatGPT
+#   开发工具：GitHub
+#   影音：YouTube
+#   社交与通讯：X（主站）、X（图片与视频）、Telegram
+# 每个都带自己那套判定，规则页里直接引用它们就行。
 # 想给新站点单独走一条路，加一个目标 + 一条引用它的规则，不要新建手动分组。
 version: 1
 
@@ -22,20 +26,6 @@ targets:
       - https://cp.cloudflare.com/generate_204
     expect_status: "204"
     follow_redirect: true
-
-  # GitHub：页面 200 只能证明"能打开"，实际 clone / 下载大包才看吞吐。
-  # 用 codeload 的 tar.gz 当尺子（api.github.com 会 403，archive 老路径会 000，只有 codeload 稳），
-  # 下载 4 MiB 足够拉开差距，又不至于每轮吃掉太多流量。
-  - name: github
-    url: https://github.com/
-    expect_status: "2xx"
-    follow_redirect: true
-    download_url: https://codeload.github.com/git/git/tar.gz/refs/heads/master
-    download_bytes: 4194304
-    timeout: 30s
-    interval: 2h
-    budget: 12
-    min_healthy: 5
 
   # Gemini：地区限制最严的一个，必须让 Gemini 自己回答"我在哪个国家"，
   # 用 Cloudflare trace 判会放进来一堆打开就跳地区不支持页的节点。
@@ -100,71 +90,6 @@ targets:
           - TW
           - HK
     timeout: 30s
-    interval: 30m
-    budget: 12
-    min_healthy: 3
-
-  # X（x.com 主域名）：只判地区，不带 cookie。
-  # 带 cookie 才能维持登录态，而 cookie 会过期、要人肉更新，代价太高；
-  # 这六个地区的出口访问 X 不会弹年龄墙，所以地区判断就够用。
-  # 基准帖是老帖子（2025-03），一直没删，拿来做"这一跳确实到了 X"的证据。
-  - name: xage
-    url: https://x.com/momloves80/status/1905588382555914270
-    expect_status: "2xx"
-    follow_redirect: true
-    checks:
-      - type: region
-        source: cf-trace
-        allow:
-          - US
-          - JP
-          - KR
-          - HK
-          - TW
-          - NL
-    timeout: 20s
-    interval: 30m
-    budget: 12
-    min_healthy: 3
-
-  # X 的视频/图片资源域名：不区分国家地区，只要能通就能加载。
-  # 可用性用 video.twimg.com 的 robots.txt 判：同一 CDN 主机上的固定文件，不依赖任何推文，
-  # 推文被删也不会让整个目标全灭；吞吐仍用一条视频测，选的是 NASA 2021 年火星全景的
-  # 老推文视频，官方历史内容基本不会删。测速失败只影响速度数据，不改变通过结论。
-  - name: xvideo
-    url: https://video.twimg.com/robots.txt
-    expect_status: "2xx"
-    follow_redirect: true
-    download_url: https://video.twimg.com/amplify_video/1363935709770313728/vid/640x360/YOtqxM-cjjqvdYTa.mp4?tag=13
-    download_bytes: 2097152
-    timeout: 30s
-    interval: 1h
-    budget: 12
-    min_healthy: 5
-
-  # YouTube：页面能开不代表不卡，真正决定体验的是 googlevideo 的吞吐。
-  # dl.google.com 上的安装包是稳定的大文件，用来当尺子；现在没有视频能否播放的判断，
-  # 所以这里是"吞吐够快"的代理指标。
-  - name: youtube
-    url: https://www.youtube.com/
-    expect_status: "2xx"
-    follow_redirect: true
-    download_url: https://dl.google.com/chrome/install/standalonesetup64.exe
-    download_bytes: 4194304
-    timeout: 30s
-    interval: 2h
-    budget: 12
-    min_healthy: 5
-
-  # Telegram：网页版能打开说明这一跳通，正文里那句 Telegram 是"真的到站"的证据；
-  # 客户端走的是 IP 直连，所以规则那边还有一条 geoip:telegram 也指向这个目标。
-  - name: telegram
-    url: https://web.telegram.org/k/
-    expect_status: "2xx"
-    follow_redirect: true
-    checks:
-      - { type: body, value: Telegram, label: 页面正文里没有 Telegram }
-    timeout: 20s
     interval: 30m
     budget: 12
     min_healthy: 3
@@ -256,6 +181,85 @@ targets:
           - AU
           - NZ
     timeout: 30s
+    interval: 30m
+    budget: 12
+    min_healthy: 3
+
+  # GitHub：页面 200 只能证明"能打开"，实际 clone / 下载大包才看吞吐。
+  # 用 codeload 的 tar.gz 当尺子（api.github.com 会 403，archive 老路径会 000，只有 codeload 稳），
+  # 下载 4 MiB 足够拉开差距，又不至于每轮吃掉太多流量。
+  - name: github
+    url: https://github.com/
+    expect_status: "2xx"
+    follow_redirect: true
+    download_url: https://codeload.github.com/git/git/tar.gz/refs/heads/master
+    download_bytes: 4194304
+    timeout: 30s
+    interval: 2h
+    budget: 12
+    min_healthy: 5
+
+  # YouTube：页面能开不代表不卡，真正决定体验的是 googlevideo 的吞吐。
+  # dl.google.com 上的安装包是稳定的大文件，用来当尺子；现在没有视频能否播放的判断，
+  # 所以这里是"吞吐够快"的代理指标。
+  - name: youtube
+    url: https://www.youtube.com/
+    expect_status: "2xx"
+    follow_redirect: true
+    download_url: https://dl.google.com/chrome/install/standalonesetup64.exe
+    download_bytes: 4194304
+    timeout: 30s
+    interval: 2h
+    budget: 12
+    min_healthy: 5
+
+  # X（x.com 主域名）：只判地区，不带 cookie。
+  # 带 cookie 才能维持登录态，而 cookie 会过期、要人肉更新，代价太高；
+  # 这六个地区的出口访问 X 不会弹年龄墙，所以地区判断就够用。
+  # 基准帖是老帖子（2025-03），一直没删，拿来做"这一跳确实到了 X"的证据。
+  - name: xage
+    url: https://x.com/momloves80/status/1905588382555914270
+    expect_status: "2xx"
+    follow_redirect: true
+    checks:
+      - type: region
+        source: cf-trace
+        allow:
+          - US
+          - JP
+          - KR
+          - HK
+          - TW
+          - NL
+    timeout: 20s
+    interval: 30m
+    budget: 12
+    min_healthy: 3
+
+  # X 的视频/图片资源域名：不区分国家地区，只要能通就能加载。
+  # 可用性用 video.twimg.com 的 robots.txt 判：同一 CDN 主机上的固定文件，不依赖任何推文，
+  # 推文被删也不会让整个目标全灭；吞吐仍用一条视频测，选的是 NASA 2021 年火星全景的
+  # 老推文视频，官方历史内容基本不会删。测速失败只影响速度数据，不改变通过结论。
+  - name: xvideo
+    url: https://video.twimg.com/robots.txt
+    expect_status: "2xx"
+    follow_redirect: true
+    download_url: https://video.twimg.com/amplify_video/1363935709770313728/vid/640x360/YOtqxM-cjjqvdYTa.mp4?tag=13
+    download_bytes: 2097152
+    timeout: 30s
+    interval: 1h
+    budget: 12
+    min_healthy: 5
+
+  # Telegram：网页版能打开说明这一跳通，正文里那句 Telegram 是"真的到站"的证据；
+  # 客户端走的是 IP 直连，所以规则那边还有一条内置官方网段的 telegram-ip 规则也指向这个目标。
+  - name: telegram
+    url: https://web.telegram.org/k/
+    expect_status: "2xx"
+    follow_redirect: true
+    checks:
+      - { type: body, value: Telegram, label: 页面正文里没有 Telegram }
+    timeout: 20s
     interval: 30m
     budget: 12
     min_healthy: 3
