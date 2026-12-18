@@ -1335,6 +1335,13 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   animation: pulse 1.1s ease-in-out infinite;
 }
 .tag.wait { color: var(--text-faint); border-color: var(--line); background: transparent; }
+/* 触发方式标签：静态展示，不闪烁 —— 闪烁只表示"进行中"，别拿来表示"谁触发的"。 */
+.tag.trig { color: var(--text-faint); border-color: var(--line); background: transparent; }
+.tag.trig.manual {
+  color: var(--accent);
+  border-color: rgba(111, 176, 255, .45);
+  background: rgba(111, 176, 255, .12);
+}
 /* 目标卡片的路径列表默认收起：summary 就是可点的标题行。 */
 .probe-details { margin-top: 2px; }
 .probe-details > summary {

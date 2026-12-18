@@ -75,7 +75,7 @@ mkdir -p /tmp/seno-dev/config
 ## 6. 提交
 
 - 一件事一个提交，信息用中文，说清**为什么**而不只是改了什么。
-- 换行一律 LF（`.gitattributes` 强制），只有 `*.ps1` / `*.bat` / `*.cmd` 保留 CRLF。
+- 换行一律 LF（`.gitattributes` 强制），只有 `*.bat` / `*.cmd` 保留 CRLF。
 - 破坏性变更可以直接做（项目未承诺兼容），但要在提交信息里写影响面。
 - 不提交：二进制、`dist/`、`config/config.yaml`、`config/data`、`config/logs`、任何含 token 或订阅地址的文件。
 

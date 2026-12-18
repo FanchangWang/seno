@@ -446,7 +446,8 @@ func (s *Server) candidates(target string) []*model.Node {
 
 	if stale || len(out) == 0 {
 		// 结论过期或当前一个候选都没有，尽快安排下一轮探测。
-		s.prober.Trigger(target)
+		// 用 Kick 而不是 Trigger：这是程序自己发起、用户没点"立即探测"，时间轴不能标成手动。
+		s.prober.Kick(target)
 	}
 	return out
 }

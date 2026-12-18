@@ -544,6 +544,19 @@ async function overview() {
   setPoll(load, 4000);
 }
 
+// 触发方式：只说明这条任务"因为什么"跑起来，是静态标签，不做闪烁。
+// 闪烁留给"运行中"这类进行中状态，两者混在一起会让人以为任务还在跑。
+const TRIG_META = {
+  manual: { text: '手动', tip: '你在界面上点了立即探测 / 重新探测', cls: ' manual' },
+  schedule: { text: '定时', tip: '到达周期后的常规轮次', cls: '' },
+  auto: { text: '自动', tip: '系统按事件提前：结论过期、目标配置变更、来源拉到新节点', cls: '' },
+  startup: { text: '启动', tip: '进程启动或新增目标后的第一轮', cls: '' },
+};
+function trigTag(k) {
+  const t = TRIG_META[k] || TRIG_META.schedule;
+  return `<span class="tag trig${t.cls}" title="${t.tip}">${t.text}</span>`;
+}
+
 // renderSched 画调度时间轴。
 //
 // 队列是串行的（一次只跑一条），所以"正在跑 + 排在前面的"这两行就足以
@@ -555,20 +568,27 @@ function renderSched(sc) {
   const hist = sc.history || [];
 
   const nowLine = run
-    ? `<span class="tag run">运行中</span> <b>${esc(run.label)}</b>${run.manual ? ' <span class="tag run">手动</span>' : ''} <span class="faint mono">已跑 ${fmtSpent(run.spent_ms)}</span>`
+    ? `<span class="tag run">运行中</span> <b>${esc(run.label)}</b> ${trigTag(run.trigger)} <span class="faint mono">已跑 ${fmtSpent(run.spent_ms)}</span>`
     : '<span class="tag">空闲</span> <span class="faint">当前没有任务在执行</span>';
 
   let waitLine = '<span class="faint">队列里没有待跑任务</span>';
   if (queued.length) {
     const q = queued[0];
-    waitLine = q.manual
-      ? `<span class="faint">下一条</span> <b>${esc(q.label)}</b> <span class="tag run">手动插队</span>`
-      : `<span class="faint">下一条</span> <b>${esc(q.label)}</b> <span class="faint mono">${fmtSpent(q.in_sec * 1000)} 后</span>`;
+    let tail;
+    if (q.trigger === 'manual') {
+      tail = `${trigTag('manual')} <span class="faint">插队中</span>`;
+    } else if ((q.in_sec || 0) * 1000 < 500) {
+      tail = '<span class="faint">马上开始</span>';
+    } else {
+      tail = `<span class="faint mono">${fmtSpent(q.in_sec * 1000)} 后</span>`;
+    }
+    waitLine = `<span class="faint">下一条</span> <b>${esc(q.label)}</b> ${tail}`;
   }
 
   const rows = hist.slice(0, 10).map((h) => `<tr>
       <td class="mono faint nowrap">${fmtClock(h.started)}</td>
-      <td>${esc(h.label)}${h.manual ? ' <span class="tag run">手动</span>' : ''}</td>
+      <td>${esc(h.label)}</td>
+      <td>${trigTag(h.trigger)}</td>
       <td class="num mono">${fmtSpent(h.spent_ms)}</td>
       <td class="faint">${esc(h.detail || '—')}</td>
     </tr>`).join('');
@@ -577,8 +597,8 @@ function renderSched(sc) {
   // 会让人以为调度器那段不是表格、没法横向看列。
   const table = rows
     ? `<div class="table-wrap"><table>
-         <colgroup><col style="width:13%"><col style="width:37%"><col style="width:12%"><col></colgroup>
-         <thead><tr><th>时间</th><th>任务</th><th class="num">耗时</th><th>结果</th></tr></thead>
+         <colgroup><col style="width:12%"><col style="width:30%"><col style="width:11%"><col style="width:11%"><col></colgroup>
+         <thead><tr><th>时间</th><th>任务</th><th>触发</th><th class="num">耗时</th><th>结果</th></tr></thead>
          <tbody>${rows}</tbody></table></div>`
     : '<div class="empty">还没有执行记录</div>';
 
@@ -588,7 +608,7 @@ function renderSched(sc) {
       <div>${waitLine}</div>
     </div>
     ${table}
-    <div class="hint" style="margin-top:10px">所有探测、来源刷新排在同一条队列里，一次只跑一条；手动触发是插到队首，不打断正在跑的那条。</div>`;
+    <div class="hint" style="margin-top:10px">所有探测、来源刷新排在同一条队列里，一次只跑一条。触发列：手动＝你点了立即探测；定时＝到达周期；自动＝系统按事件提前（结论过期、配置变更、拉到新节点）；启动＝进程启动或新目标首轮。手动触发插到队首，不打断正在跑的那条。</div>`;
 }
 
 // 时间轴用的紧凑时长：5.2s / 51.9s / 2m14s。

@@ -29,12 +29,25 @@ const (
 	PriorityAlive = 0
 	// PrioritySource 是订阅源拉取：节点池的输入，要排在业务目标之前。
 	PrioritySource = 1
-	// PriorityTarget 是业务目标（github / x / ytb …）：用上面两级的结论。
+	// PriorityTarget 是业务目标（github / x / youtube …）：用上面两级的结论。
 	PriorityTarget = 2
 )
 
 // tick 是调度器的心跳。到期判断的粒度，不影响任务本身耗时。
 const tick = 500 * time.Millisecond
+
+// 触发方式：一条任务是"因为什么"跑起来的，时间轴上单独占一列。
+// 前三类是运行中的三种发起方，startup 是目标第一次跑（启动预热、新增目标首轮）。
+const (
+	// TriggerManual 是用户点出来的：界面上的「立即探测」「重新探测」。
+	TriggerManual = "manual"
+	// TriggerSchedule 是周期到点的常规轮次。
+	TriggerSchedule = "schedule"
+	// TriggerAuto 是系统按事件提前的：结论过期、目标配置变更、来源拉到新节点。
+	TriggerAuto = "auto"
+	// TriggerStartup 是启动后的首轮（含启动预热），或新加目标的第一次探测。
+	TriggerStartup = "startup"
+)
 
 // Job 是一条周期任务。
 type Job struct {
@@ -52,6 +65,9 @@ type Job struct {
 	// Detail 在跑完后取一段摘要（"通过 12/18"），留空表示没有摘要。
 	// 它在队列锁之外调用，可以做自己的加锁读取。
 	Detail func() string
+	// InitTrigger 是这条任务首轮执行的触发方式（空表示按定时算）。
+	// 启动预热、新目标首轮要填 TriggerStartup，其余让调度器自己决定。
+	InitTrigger string
 }
 
 // historyCap 是执行记录的保留条数。时间轴只看最近几十条，
@@ -67,7 +83,7 @@ type Record struct {
 	Ended    time.Time `json:"ended"`
 	SpentMs  int64     `json:"spent_ms"`
 	NextSec  float64   `json:"next_sec"`
-	Manual   bool      `json:"manual"`
+	Trigger  string    `json:"trigger"`
 	Detail   string    `json:"detail"`
 	Running  bool      `json:"running"`
 }
@@ -79,7 +95,7 @@ type Queued struct {
 	Priority int       `json:"priority"`
 	Due      time.Time `json:"due"`
 	InSec    float64   `json:"in_sec"`
-	Manual   bool      `json:"manual"`
+	Trigger  string    `json:"trigger"`
 	Once     bool      `json:"once"`
 }
 
@@ -92,10 +108,11 @@ type Snapshot struct {
 }
 
 type entry struct {
-	job     Job
-	due     time.Time
-	urgent  bool
-	manual  bool
+	job    Job
+	due    time.Time
+	urgent bool
+	// trigger 是"下一轮"的触发方式，被 Trigger/Kick/Nudge 提前时改写，跑完清空归还给定时。
+	trigger string
 	once    bool
 	running bool
 	removed bool
@@ -155,7 +172,7 @@ func (q *Queue) Add(j Job) {
 	if j.Delay > 0 {
 		due = now.Add(j.Delay)
 	}
-	q.jobs[j.Name] = &entry{job: j, due: due}
+	q.jobs[j.Name] = &entry{job: j, due: due, trigger: j.InitTrigger}
 	q.mu.Unlock()
 	q.signal()
 }
@@ -189,7 +206,28 @@ func (q *Queue) Trigger(name string) bool {
 	if ok {
 		e.due = time.Now()
 		e.urgent = true
-		e.manual = true
+		e.trigger = TriggerManual
+	}
+	q.mu.Unlock()
+	if ok {
+		q.signal()
+	}
+	return ok
+}
+
+// Kick 把任务提前到"现在"并插队，但触发方式记为"自动"而不是"手动"。
+// 程序自己发起的重探走这里（结论过期、目标配置变更），用户点"立即探测"走 Trigger。
+// 正在跑的那条不碰：它跑完会拿到新结论，不需要再排一轮。
+func (q *Queue) Kick(name string) bool {
+	q.mu.Lock()
+	e, ok := q.jobs[name]
+	if ok && !e.running {
+		e.due = time.Now()
+		e.urgent = true
+		if e.trigger != TriggerManual {
+			// 用户已经点了手动触发就别把原因改成"自动"。
+			e.trigger = TriggerAuto
+		}
 	}
 	q.mu.Unlock()
 	if ok {
@@ -208,6 +246,9 @@ func (q *Queue) Nudge(name string) bool {
 	// 正在跑的那条不碰：它跑完会按 fixed delay 自己排下一轮。
 	if ok && !e.running {
 		e.due = time.Now()
+		if e.trigger != TriggerManual {
+			e.trigger = TriggerAuto
+		}
 	}
 	q.mu.Unlock()
 	if ok {
@@ -403,15 +444,19 @@ func (q *Queue) run(ctx context.Context, e *entry) {
 	q.mu.Lock()
 	e.running = true
 	job := e.job
+	trig := e.trigger
+	if trig == "" {
+		trig = TriggerSchedule
+	}
 	rec := &Record{
 		Name:     job.Name,
 		Label:    labelOf(job),
 		Priority: job.Priority,
 		Started:  start,
-		Manual:   e.manual,
+		Trigger:  trig,
 		Running:  true,
 	}
-	e.manual = false
+	e.trigger = ""
 	e.urgent = false
 	q.running = rec
 	q.mu.Unlock()
@@ -521,7 +566,7 @@ func (q *Queue) Snapshot() Snapshot {
 			Priority: e.job.Priority,
 			Due:      e.due,
 			InSec:    in,
-			Manual:   e.urgent,
+			Trigger:  e.trigger,
 			Once:     e.once,
 		})
 	}

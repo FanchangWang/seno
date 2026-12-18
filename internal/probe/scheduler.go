@@ -46,7 +46,12 @@ type Scheduler struct {
 	order   map[string][]*Result
 	lastRun map[string]time.Time
 	lastErr map[string]string
-	running map[string]bool
+	// validated 记录"够用跳过"那一轮的时刻：这一轮没真测，但通过集里已有足够多
+	// 的线在承载真实流量，结论等同于被流量证实过。
+	// 没有它，跳过不刷新任何时间戳，结论会一直停在过期状态：每次查候选都判过期、
+	// 每次都触发一轮 0ms 的空转，时间轴上刷出一串假的"手动探测"。
+	validated map[string]time.Time
+	running   map[string]bool
 	// queue 是进程内唯一的串行调度器：所有目标探测与订阅源拉取同一条队列，
 	// 同一时刻只跑一条，按优先级取（204 存活层 → 订阅源 → 业务目标）。
 	queue *sched.Queue
@@ -96,14 +101,15 @@ func NewScheduler(dial *netx.Dialer, p *pool.Pool, st *store.Store, cfg config.P
 	}
 	s := &Scheduler{
 		dial: dial, pool: p, store: st, cfg: cfg, targets: targets, log: log,
-		runner:   NewRunner(dial, log, cfg.MaxBytes.Int64(), cfg.Timeout.Std()),
-		results:  map[string]map[string]*Result{},
-		order:    map[string][]*Result{},
-		lastRun:  map[string]time.Time{},
-		lastErr:  map[string]string{},
-		running:  map[string]bool{},
-		progress: map[string]*Progress{},
-		loops:    map[string]bool{},
+		runner:    NewRunner(dial, log, cfg.MaxBytes.Int64(), cfg.Timeout.Std()),
+		results:   map[string]map[string]*Result{},
+		order:     map[string][]*Result{},
+		lastRun:   map[string]time.Time{},
+		lastErr:   map[string]string{},
+		validated: map[string]time.Time{},
+		running:   map[string]bool{},
+		progress:  map[string]*Progress{},
+		loops:     map[string]bool{},
 
 		emptyRounds: map[string]int{},
 		deadRounds:  map[string]int{},
@@ -144,10 +150,17 @@ func (s *Scheduler) Start(ctx context.Context) {
 func (s *Scheduler) startLoop(ctx context.Context, name string, immediate bool) {
 	// remaining 自己会拿读锁，必须在持写锁之前算。
 	delay := TriggerDebounce
+	firstRun := immediate
 	if immediate {
 		delay = 0
 	} else if d, ok := s.remaining(name); ok {
 		delay = d
+	} else {
+		// 没有任何结论才叫"首轮"；结论过期按定时算（下一轮本来就该到点）。
+		s.mu.RLock()
+		_, has := s.results[name]
+		s.mu.RUnlock()
+		firstRun = !has
 	}
 	s.mu.Lock()
 	if s.loops[name] {
@@ -157,11 +170,16 @@ func (s *Scheduler) startLoop(ctx context.Context, name string, immediate bool) 
 	s.loops[name] = true
 	s.mu.Unlock()
 
+	initTrig := ""
+	if firstRun {
+		initTrig = sched.TriggerStartup
+	}
 	s.queue.Add(sched.Job{
-		Name:     name,
-		Label:    s.label(name),
-		Priority: s.priority(name),
-		Delay:    delay,
+		Name:        name,
+		Label:       s.label(name),
+		Priority:    s.priority(name),
+		Delay:       delay,
+		InitTrigger: initTrig,
 		Interval: func() time.Duration {
 			if t := s.target(name); t != nil {
 				return s.interval(t)
@@ -254,6 +272,11 @@ func (s *Scheduler) runCycle(ctx context.Context, name string) {
 		return
 	}
 	if s.skipIfEnough(name) {
+		now := time.Now()
+		s.mu.Lock()
+		s.lastRun[name] = now
+		s.validated[name] = now
+		s.mu.Unlock()
 		s.log.Info("已有足够的路径在用，跳过本轮探测", "target", name)
 		return
 	}
@@ -287,7 +310,7 @@ func (s *Scheduler) Reconcile() {
 	s.mu.Unlock()
 	for _, name := range changed {
 		s.log.Info("目标配置已变更，重新探测", "target", name)
-		s.Trigger(name)
+		s.Kick(name)
 	}
 }
 
@@ -488,6 +511,7 @@ func (s *Scheduler) ForceRescan() {
 	s.order = map[string][]*Result{}
 	s.lastRun = map[string]time.Time{}
 	s.lastErr = map[string]string{}
+	s.validated = map[string]time.Time{}
 	s.emptyRounds = map[string]int{}
 	s.mu.Unlock()
 	s.TriggerAll()
@@ -504,6 +528,7 @@ func (s *Scheduler) ForceRescanTarget(name string) bool {
 	delete(s.order, name)
 	delete(s.lastRun, name)
 	delete(s.lastErr, name)
+	delete(s.validated, name)
 	delete(s.emptyRounds, name)
 	// progress 不在这里重置：RunOnce 一开头会用 setTotal 覆盖 total，
 	// 提前清零会让界面闪一下"探测中 8/0"这种没有分母的状态。
@@ -523,6 +548,18 @@ func (s *Scheduler) Trigger(name string) {
 		// 免得"注册"这一步按 remaining 把这次手动触发推迟到下一个周期。
 		s.startLoop(s.sctx, name, true)
 		s.queue.Trigger(name)
+	}
+}
+
+// Kick 让目标尽快重探一轮，但不打"手动"标记。
+// 程序自己发现该重探时走这里（结论过期、目标配置变更）；用户点"立即探测"走 Trigger。
+// 队列里还没有这个目标就先注册（按立即到期），注册本身就会把它排进来。
+func (s *Scheduler) Kick(name string) {
+	if s.target(name) == nil {
+		return
+	}
+	if !s.queue.Kick(name) {
+		s.startLoop(s.sctx, name, true)
 	}
 }
 
@@ -1173,6 +1210,7 @@ func (s *Scheduler) Denied(target string) map[string]bool {
 func (s *Scheduler) Ordered(target string) []*Result {
 	s.mu.RLock()
 	list := append([]*Result(nil), s.order[target]...)
+	validatedAt := s.validated[target]
 	s.mu.RUnlock()
 	if len(list) == 0 {
 		return nil
@@ -1186,8 +1224,13 @@ func (s *Scheduler) Ordered(target string) []*Result {
 	old := make([]*Result, 0)
 	for _, r := range list {
 		// 不能原地改共享的 Result：多个请求会并发调用 Ordered，写 Stale 会数据竞争。
+		at := r.At
+		if validatedAt.After(at) {
+			// 那一轮跳过是用真实流量确认的，从确认时刻起重新计新鲜度。
+			at = validatedAt
+		}
 		cp := *r
-		cp.Stale = now.Sub(r.At) > staleAfter
+		cp.Stale = now.Sub(at) > staleAfter
 		if cp.Stale {
 			old = append(old, &cp)
 		} else {

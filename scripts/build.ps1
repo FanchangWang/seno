@@ -8,14 +8,14 @@
 #   .\scripts\build.ps1 armv7        # 只编 linux/arm/v7
 #   .\scripts\build.ps1 arm64        # 只编 linux/arm64
 #   .\scripts\build.ps1 amd64        # 只编 linux/amd64
-#   .\scripts\build.ps1 all -Version v0.1.0
+#   .\scripts\build.ps1 all -Version v0.1.2
 #
 # 产物落在仓库根目录的 dist/（已在 .gitignore 里）。
 
 param(
   [ValidateSet('all', 'win', 'armv7', 'arm64', 'amd64')]
   [string]$Target = 'all',
-  [string]$Version = 'v0.1.0',
+  [string]$Version = 'v0.1.2',
   [string]$OutDir = ''
 )
 

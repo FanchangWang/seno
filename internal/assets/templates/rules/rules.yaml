@@ -1,6 +1,6 @@
 # 出厂规则集。规则是一个有序数组，顺序即优先级，第一条匹配生效。
 # 排列思路：内网/本机相关的最先挡住；接着是「先生效」——按服务分流（Gemini / GitHub / X /
-# YouTube / Telegram 各走各自的目标）；再往下是「后生效」——内置的国内直连与非国内代理基线；
+# YouTube / Telegram / ChatGPT 各走各自的目标）；再往下是「后生效」——内置的国内直连与非国内代理基线；
 # 最后 final 收尾。
 #
 # 硬性要求（改顺序前先看）：
@@ -25,9 +25,10 @@ rules:
   - { name: github,        match: { type: geosite, value: [github, github-copilot] }, action: github, group: top }
   - { name: x,             match: { type: domain,  value: x.com },                  action: xage,     group: top }
   - { name: xvideo,        match: { type: geosite, value: twitter },                action: xvideo,   group: top }
-  - { name: ytb,           match: { type: geosite, value: youtube },                action: ytb,      group: top }
+  - { name: youtube,       match: { type: geosite, value: youtube },                action: youtube,  group: top }
   - { name: telegram-site, match: { type: geosite, value: telegram },               action: telegram, group: top }
   - { name: telegram-ip,   match: { type: geoip,   value: telegram },               action: telegram, group: top }
+  - { name: chatgpt,       match: { type: domain,  value: [chatgpt.com, openai.com, oaistatic.com, oaiusercontent.com, chat.com] }, action: chatgpt, group: top }
 
   - { name: apple-cn,      match: { type: geosite, value: "apple@cn" },             action: direct }
   - { name: google-cn,     match: { type: geosite, value: "google@cn" },            action: direct }

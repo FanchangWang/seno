@@ -8,8 +8,8 @@
 # default 是内置基线，也就是"存活探测"：节点列表只显示通过它的路径。
 # 它优先问 Google（204 最快最稳），失败再问 CF 的 generate_204 —— 能过任意一个就算活着。
 #
-# 其余六个是"按服务分流"的出厂目标：GitHub / Gemini / X（看图帖）/ X（看视频）/
-# YouTube / Telegram，每个都带自己那套判定，规则页里直接引用它们就行。
+# 其余七个是"按服务分流"的出厂目标：GitHub / Gemini / X（看图帖）/ X（看视频）/
+# YouTube / Telegram / ChatGPT，每个都带自己那套判定，规则页里直接引用它们就行。
 # 想给新站点单独走一条路，加一个目标 + 一条引用它的规则，不要新建手动分组。
 version: 1
 
@@ -127,13 +127,15 @@ targets:
     budget: 12
     min_healthy: 3
 
-  # X 的视频/图片资源域名：不区分国家地区，只要能通就能加载，
-  # 但看视频全靠吞吐，所以只比速度（m3u8 与 mp4 都是静态资源，不带时效参数）。
+  # X 的视频/图片资源域名：不区分国家地区，只要能通就能加载。
+  # 可用性用 video.twimg.com 的 robots.txt 判：同一 CDN 主机上的固定文件，不依赖任何推文，
+  # 推文被删也不会让整个目标全灭；吞吐仍用一条视频测，选的是 NASA 2021 年火星全景的
+  # 老推文视频，官方历史内容基本不会删。测速失败只影响速度数据，不改变通过结论。
   - name: xvideo
-    url: https://video.twimg.com/ext_tw_video/1905587708346728448/pu/pl/BlmPszUvlO1mgMhl.m3u8
+    url: https://video.twimg.com/robots.txt
     expect_status: "2xx"
     follow_redirect: true
-    download_url: https://video.twimg.com/ext_tw_video/1905587708346728448/pu/vid/avc1/320x512/E4ZmgYTrOeJ_AdcU.mp4
+    download_url: https://video.twimg.com/amplify_video/1363935709770313728/vid/640x360/YOtqxM-cjjqvdYTa.mp4?tag=13
     download_bytes: 2097152
     timeout: 30s
     interval: 1h
@@ -143,7 +145,7 @@ targets:
   # YouTube：页面能开不代表不卡，真正决定体验的是 googlevideo 的吞吐。
   # dl.google.com 上的安装包是稳定的大文件，用来当尺子；现在没有视频能否播放的判断，
   # 所以这里是"吞吐够快"的代理指标。
-  - name: ytb
+  - name: youtube
     url: https://www.youtube.com/
     expect_status: "2xx"
     follow_redirect: true
@@ -163,6 +165,97 @@ targets:
     checks:
       - { type: body, value: Telegram, label: 页面正文里没有 Telegram }
     timeout: 20s
+    interval: 30m
+    budget: 12
+    min_healthy: 3
+
+  # ChatGPT：用 cdn-cgi/trace 拿出口地区再按白名单过滤（页面本身常被风控页替换，
+  # 拿不到 loc= 时会 fallback 到首页，但那种情况判地区字段会失败）。
+  - name: chatgpt
+    url: https://chatgpt.com/cdn-cgi/trace
+    fallback:
+      - https://chatgpt.com/
+    expect_status: "2xx"
+    follow_redirect: true
+    checks:
+      - type: body
+        value: loc=
+        label: 拿不到出口地区
+      - type: region
+        source: cf-trace
+        allow:
+          - US
+          - CA
+          - GB
+          - IE
+          - FR
+          - DE
+          - NL
+          - BE
+          - LU
+          - CH
+          - AT
+          - IT
+          - ES
+          - PT
+          - SE
+          - "NO"
+          - DK
+          - FI
+          - IS
+          - PL
+          - CZ
+          - SK
+          - HU
+          - RO
+          - BG
+          - GR
+          - HR
+          - SI
+          - EE
+          - LV
+          - LT
+          - UA
+          - TR
+          - IL
+          - SA
+          - AE
+          - QA
+          - KW
+          - BH
+          - OM
+          - JO
+          - MA
+          - TN
+          - EG
+          - ZA
+          - NG
+          - GH
+          - KE
+          - BR
+          - MX
+          - AR
+          - CL
+          - CO
+          - PE
+          - CR
+          - PA
+          - JP
+          - KR
+          - TW
+          - SG
+          - MY
+          - TH
+          - VN
+          - PH
+          - ID
+          - IN
+          - PK
+          - BD
+          - LK
+          - AU
+          - NZ
+    timeout: 30s
     interval: 30m
     budget: 12
     min_healthy: 3

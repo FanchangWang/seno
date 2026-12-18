@@ -227,3 +227,61 @@ func TestRemoveStopsJob(t *testing.T) {
 		t.Fatalf("Remove 之后不应再执行（之前 %d，现在 %d）", before, n)
 	}
 }
+
+// TestTriggerRoles 固定"触发方式"只由真实的发起方决定：
+// 程序自己发起的重探（结论过期、配置变更、新节点）走 Kick 记成自动，
+// 用户手点的走 Trigger 记成手动；排程到点的周期任务记成定时。
+func TestTriggerRoles(t *testing.T) {
+	q := New(nil)
+	job := func(name string, delay time.Duration, init string) Job {
+		return Job{
+			Name:        name,
+			Priority:    PriorityTarget,
+			Delay:       delay,
+			Interval:    func() time.Duration { return time.Hour },
+			Run:         func(ctx context.Context) {},
+			InitTrigger: init,
+		}
+	}
+	q.Add(job("probe", time.Hour, ""))    // 靠 Kick / Trigger 拉起来
+	q.Add(job("boot", 0, TriggerStartup)) // 启动首轮
+	q.Add(job("tick", 0, ""))             // 到点自然跑
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go q.Start(ctx)
+
+	latest := func(name string) (string, bool) {
+		for _, h := range q.Snapshot().History {
+			if h.Name == name {
+				return h.Trigger, true
+			}
+		}
+		return "", false
+	}
+	waitRole := func(name, want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if got, ok := latest(name); ok && got == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		got, _ := latest(name)
+		t.Fatalf("%s 的触发方式应为 %q，实际 %q", name, want, got)
+	}
+
+	waitRole("tick", TriggerSchedule)
+	waitRole("boot", TriggerStartup)
+
+	if !q.Kick("probe") {
+		t.Fatal("Kick 应返回 true")
+	}
+	waitRole("probe", TriggerAuto)
+
+	if !q.Trigger("probe") {
+		t.Fatal("Trigger 应返回 true")
+	}
+	waitRole("probe", TriggerManual)
+}

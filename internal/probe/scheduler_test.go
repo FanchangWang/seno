@@ -618,3 +618,43 @@ targets:
 		t.Fatalf("没有结论的目标应返回 nil，得到 %v", d)
 	}
 }
+
+// TestSkipRoundRefreshesFreshness 是"时间轴上刷出一串 0ms 手动探测"的回归测试：
+// 结论超过 stale_after 后被查候选判为过期，运行时就会踢一轮重探；这一轮如果因为
+// "够用跳过"什么都不刷新，结论就永远过期，每来一个连接就再踢一次 —— 死循环。
+// 跳过这一轮本身是用真实流量确认的，必须把新鲜度从跳过时刻重新算。
+func TestSkipRoundRefreshesFreshness(t *testing.T) {
+	tg := buildTargets(t, `version: 1
+targets:
+  - name: default
+    builtin: true
+    url: http://127.0.0.1:1/
+  - name: gh
+    url: http://127.0.0.1:1/
+    min_healthy: 1
+`)
+	n := socks5NodeOf("127.0.0.1:1")
+	s := newSched(t, []model.Node{n}, func() map[string]*rule.Target { return tg })
+
+	old := time.Now().Add(-2 * time.Hour)
+	s.mu.Lock()
+	r := &Result{Target: "gh", NodeID: n.ID, Status: Pass, At: old}
+	s.results["gh"] = map[string]*Result{n.ID: r}
+	s.order["gh"] = []*Result{r}
+	s.mu.Unlock()
+	s.SetRecentlyUsed(func(time.Duration) map[string]bool { return map[string]bool{n.ID: true} })
+
+	if ord := s.Ordered("gh"); len(ord) != 1 || !ord[0].Stale {
+		t.Fatalf("跑轮之前超过 stale_after 的结论应标为过期, 实际 %+v", ord)
+	}
+	s.runCycle(context.Background(), "gh")
+	if ord := s.Ordered("gh"); len(ord) != 1 || ord[0].Stale {
+		t.Fatalf("够用跳过后结论应重新算新鲜, 实际 %+v", ord)
+	}
+	s.mu.RLock()
+	last := s.lastRun["gh"]
+	s.mu.RUnlock()
+	if time.Since(last) > time.Minute {
+		t.Fatalf("跳过这一轮也应刷新 lastRun, 实际 %v", last)
+	}
+}

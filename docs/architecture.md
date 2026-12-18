@@ -158,7 +158,7 @@ geo 那一行同理：缺失时按秒报「源 · 已下/总量 · 速度 · 还
 
 ## 5. 版本与发布
 
-版本号只存在于 `internal/version.Version`，默认 `v0.1.0`；`app.Version` 是它的别名，`api.Deps.Version` 再传给面板。对外 User-Agent、`seno version`、启动日志都从这里取。
+版本号只存在于 `internal/version.Version`，默认 `v0.1.2`；`app.Version` 是它的别名，`api.Deps.Version` 再传给面板。对外 User-Agent、`seno version`、启动日志都从这里取。
 
 发布流程：
 
@@ -168,7 +168,7 @@ geo 那一行同理：缺失时按秒报「源 · 已下/总量 · 速度 · 还
 
 ## 6. 仓库约定
 
-- **换行一律 LF**，`.gitattributes` 强制；只有 `*.ps1/*.bat/*.cmd` 保留 CRLF。
+- **换行一律 LF**，`.gitattributes` 强制；只有 `*.bat/*.cmd` 保留 CRLF。
 - **文档**：`README.md` 只讲安装与使用，`docs/configuration.md` 是字段参考，`docs/rules.md` 是规则/目标/来源的写法，`docs/architecture.md`（本文）是结构说明，`AGENTS.md` 是开发约定。改行为要同步改文档。
 - **开发记录**：不维护过程文档。能力变化写 `docs/CHANGELOG.md`（只写对外可见的行为），更细的推理留在提交信息与代码注释里。
 - **提交**：一件事一个提交，提交信息用中文，说清"为什么"而不只是"改了什么"。
