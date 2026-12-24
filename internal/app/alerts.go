@@ -72,7 +72,9 @@ func buildAlerts(p *pool.Pool, sched *probe.Scheduler, sources func() []source.S
 			}
 			title := fmt.Sprintf("来源 %s 拉取失败", s.ID)
 			detail := s.LastMsg
-			if s.LastOK {
+			// 判断"数据还在不在"看节点数，不看 LastOK：重启后还没成功拉过，
+			// 但池里那批节点是上一轮进程留下的，横幅不该说得像节点全没了。
+			if s.LastOK || s.Nodes > 0 {
 				title = fmt.Sprintf("来源 %s 本轮拉取失败", s.ID)
 				detail = fmt.Sprintf("仍在用上次拉到的数据（%d 个节点）：%s", s.Nodes, s.LastErr)
 			} else if detail == "" {

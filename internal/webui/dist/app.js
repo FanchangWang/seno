@@ -982,9 +982,14 @@ async function nodes() {
         <thead><tr><th>来源</th><th>类型</th><th>地址</th><th>间隔</th><th>上次刷新</th><th>操作</th></tr></thead>
         <tbody>${srcCache.map((x) => {
           // 失败只影响"这一轮"：上一轮成功的数据还在，所以显示成"本轮失败"而不是"失败"。
+          // 重启后到首轮拉取之间，状态里只有回填的节点数（既没成功也没失败），单独说"待拉取"。
+          // 回填的节点数也算"数据还在"：重启后首轮就失败时，别把池里的节点说成"没有"。
+          const haveData = x.last_ok || x.nodes > 0;
           const st = x.last_err
-            ? (x.last_ok ? '<span class="tag warn">本轮失败</span>' : '<span class="tag bad">失败</span>')
-            : (x.last_ok ? '<span class="tag ok">成功</span>' : (x.last_run ? '<span class="tag bad">失败</span>' : ''));
+            ? (haveData ? '<span class="tag warn">本轮失败</span>' : '<span class="tag bad">失败</span>')
+            : (x.last_ok ? '<span class="tag ok">成功</span>'
+              : (x.last_run ? '<span class="tag bad">失败</span>'
+                : (x.nodes && x.enabled ? '<span class="tag">待拉取</span>' : '')));
           return `<tr>
           <td class="mono" data-label="来源">${esc(x.id)}
             ${x.enabled ? '' : '<span class="tag">已停用</span>'}
@@ -998,7 +1003,9 @@ async function nodes() {
           <td class="mono" data-label="间隔">${esc(x.interval || '—')}</td>
           <td data-label="上次刷新"><div class="mono">${x.last_run ? fmtClock(x.last_run) : '—'}</div>
             <div class="faint small clamp" title="${esc(x.last_msg || '')}">${esc(x.last_msg || '')}</div>
-            ${x.last_ok_at ? `<div class="faint small">上次成功 ${fmtClock(x.last_ok_at)}${x.nodes ? ` · ${esc(x.nodes)} 个节点` : ''}</div>` : ''}</td>
+            ${x.last_ok_at ? `<div class="faint small">上次成功 ${fmtClock(x.last_ok_at)}${x.nodes ? ` · ${esc(x.nodes)} 个节点` : ''}</div>`
+              : (!x.last_run && x.nodes && x.enabled ? `<div class="faint small">池里 ${esc(x.nodes)} 个节点，本轮还没拉取</div>`
+                : (x.last_err && x.nodes ? `<div class="faint small">还在用上次拉到的 ${esc(x.nodes)} 个节点</div>` : ''))}</td>
           <td data-label="操作">
             <div class="inline nowrap">
               <button class="ghost sm" data-src="${esc(x.id)}">刷新</button>

@@ -105,6 +105,37 @@ func (m *sourceManager) List() []source.State {
 	return out
 }
 
+// seed 用节点池里已经存着的节点，回填各来源"手里有多少节点"。
+//
+// 来源状态只活在内存里，重启后第一次拉取要排在存活探测后面（实测一分钟上下），
+// 这段时间池里明明有 22 个节点，页面却写着"失败 / 0 个节点"——和"拉取失败"完全是两件事。
+// 这里只补数量，成功标记与成功时间一概不补：那两样是"这一轮真的拉到过"的证据，
+// 回填它们等于替进程编一次成功。
+func (m *sourceManager) seed() {
+	f, err := source.Load(m.path)
+	if err != nil {
+		// 读不到配置就什么都不补，页面照旧等第一轮拉取。
+		return
+	}
+	count := map[string]int{}
+	for _, n := range m.pool.List() {
+		if n.Status == "orphan" {
+			continue
+		}
+		count[n.Source]++
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range f.Sources {
+		if _, ok := m.last[s.ID]; ok {
+			continue
+		}
+		if n := count[s.ID]; n > 0 {
+			m.last[s.ID] = source.State{ID: s.ID, Type: s.Type, Direct: s.Direct, Nodes: n}
+		}
+	}
+}
+
 // clientFor 返回这条来源该用的 HTTP 客户端。
 //
 // 不勾直连就用系统默认链路：请求被 TUN 抓走、按内置规则分流（国内直连、境外走代理），

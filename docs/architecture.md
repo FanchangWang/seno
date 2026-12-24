@@ -158,7 +158,7 @@ geo 那一行同理：缺失时按秒报「源 · 已下/总量 · 速度 · 还
 
 ## 5. 版本与发布
 
-版本号只存在于 `internal/version.Version`，默认 `v0.3.0`；`app.Version` 是它的别名，`api.Deps.Version` 再传给面板。对外 User-Agent、`seno version`、启动日志都从这里取。
+版本号只存在于 `internal/version.Version`，默认 `v0.3.1`；`app.Version` 是它的别名，`api.Deps.Version` 再传给面板。对外 User-Agent、`seno version`、启动日志都从这里取。
 
 发布流程：
 

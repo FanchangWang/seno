@@ -283,6 +283,9 @@ func Run(ctx context.Context, opt Options) (retErr error) {
 	// 域名交给系统 DNS。
 	srcDirect := netx.NewDialer(bypass, 30*time.Second)
 	srcMgr := newSourceManager(rt.cfg.Path("sources/sources.yaml"), rt.cfg.Data("tmp"), rt.pool, logger, srcDirect.DialContext)
+	// 池里的节点是上一轮进程留下的，来源状态却是空的：先按节点归属把数量补上，
+	// 否则重启后到首轮拉取之间，页面会把"还没拉"显示成"失败 / 0 个节点"。
+	srcMgr.seed()
 
 	// 节点池有了新节点，存活结论就旧了：顺手把 204 那一轮提到队列前面。
 	// 不加这一下，新节点最长要等一个完整周期（10 分钟）才会出现在节点列表里。
