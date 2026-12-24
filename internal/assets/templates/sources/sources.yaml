@@ -4,12 +4,16 @@ sources:
   # ipupdate 仓库：仓库根目录的 clash/、xray/、hysteria/ 等都是历史归档（多半已失效），
   # 官方在维护的活跃节点集在 backup/img/1/2/ipp/，所以用 path 限定采集范围。
   # 若哪天官方换目录，删掉 path 会退回"全仓库扫描"，但节点池里会混进大批死节点。
+  # direct: true 表示这条来源绕过内置代理，只从本机网络出去。
+  # 不写或 false 时交给内置规则分流——注意这不等于"一定走代理"：
+  # 规则里判直连的地址照样直连，这条来源只是没搞特殊。
   - id: ipupdate
     type: archive
     url: https://gitlab.com/free9999/ipupdate/-/archive/master/ipupdate-master.zip?ref_type=heads
     path: backup/img/1/2/ipp
     interval: 6h
     enabled: true
+    direct: false
     dialects:
       - clash.meta2
       - hysteria

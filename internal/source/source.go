@@ -34,6 +34,10 @@ type Source struct {
 	Enabled   bool            `yaml:"enabled"`
 	Dialects  []string        `yaml:"dialects,omitempty"`
 	OnMissing string          `yaml:"on_missing"` // keep / prune
+	// Direct 让这条来源绕过内置代理、只从本机网络出去。
+	// 不写或 false 时走内置规则分流——注意这不等于"走代理"：规则里判直连的
+	// 地址（例如 gitlab.com 段落没被代理规则覆盖时）照样直连。
+	Direct bool `yaml:"direct"`
 }
 
 func Load(path string) (*File, error) {

@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,6 +36,13 @@ type sourceManager struct {
 	pool   *pool.Pool
 	log    *slog.Logger
 
+	// direct 是"绕过内置代理"用的拨号器（带 TUN 绕行标记，从物理网卡出去）。
+	// 为 nil 时（Windows 无 TUN、单测）勾了直连也只能退回普通链路。
+	direct func(ctx context.Context, network, addr string) (net.Conn, error)
+	// directClient 是勾了直连的来源复用的 HTTP 客户端。复用一个而不是每次新建，
+	// 是为了让 TCP/TLS 连接到同一主机时能复用，不给对端多刷一轮握手。
+	directClient *http.Client
+
 	mu   sync.Mutex
 	last map[string]source.State
 	q    *sched.Queue // 非空时，来源的增删改会重挂周期任务
@@ -47,11 +55,29 @@ type sourceManager struct {
 
 // tmpDir 是压缩包的解压目录。单文件分发下 cwd 是二进制所在目录，不能拿相对路径 "tmp"
 // 直接写——那会散落到任意启动位置，所以由调用方传入配置根下的路径。
-func newSourceManager(path, tmpDir string, p *pool.Pool, log *slog.Logger) *sourceManager {
-	return &sourceManager{
+//
+// direct 传 nil 表示这条机器上没有可用的直连绕行（例如 Windows 没 TUN）。
+func newSourceManager(path, tmpDir string, p *pool.Pool, log *slog.Logger,
+	direct func(ctx context.Context, network, addr string) (net.Conn, error)) *sourceManager {
+	m := &sourceManager{
 		path: path, root: filepath.Dir(filepath.Dir(path)), tmpDir: tmpDir,
 		pool: p, log: log, last: map[string]source.State{}, mounted: map[string]bool{},
+		direct: direct,
 	}
+	if direct != nil {
+		m.directClient = &http.Client{
+			Timeout: 120 * time.Second,
+			Transport: &http.Transport{
+				DialContext:           direct,
+				TLSHandshakeTimeout:   10 * time.Second,
+				ResponseHeaderTimeout: 45 * time.Second,
+				ForceAttemptHTTP2:     true,
+				MaxIdleConns:          4,
+				IdleConnTimeout:       30 * time.Second,
+			},
+		}
+	}
+	return m
 }
 
 // List 返回全部来源（配置 + 上次刷新结果）。配置文件缺失时返回空列表而不是错误：
@@ -68,13 +94,27 @@ func (m *sourceManager) List() []source.State {
 		st := source.State{
 			ID: s.ID, Type: s.Type, URL: s.URL, Path: s.Path,
 			Interval: humanInterval(s.Interval.Std()), OnMissing: s.OnMissing, Enabled: s.Enabled,
+			Direct: s.Direct,
 		}
 		if prev, ok := m.last[s.ID]; ok {
 			st.LastRun, st.LastMsg, st.LastOK, st.Nodes = prev.LastRun, prev.LastMsg, prev.LastOK, prev.Nodes
+			st.LastOKAt, st.LastErr = prev.LastOKAt, prev.LastErr
 		}
 		out = append(out, st)
 	}
 	return out
+}
+
+// clientFor 返回这条来源该用的 HTTP 客户端。
+//
+// 不勾直连就用系统默认链路：请求被 TUN 抓走、按内置规则分流（国内直连、境外走代理），
+// 和这台机器上其它流量一个口径。勾了直连则换成打了绕行标记的连接，从物理网卡直接出去，
+// 不进 TUN、也不落规则——这条路径下域名走系统 DNS 解析。
+func (m *sourceManager) clientFor(s source.Source) *http.Client {
+	if s.Direct && m.directClient != nil {
+		return m.directClient
+	}
+	return &http.Client{Timeout: 120 * time.Second}
 }
 
 // Refresh 立刻拉取一个来源并合并进节点池，返回一句人话结果。
@@ -84,7 +124,6 @@ func (m *sourceManager) Refresh(ctx context.Context, id string) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("读取来源配置失败: %w", err)
 	}
-	client := &http.Client{Timeout: 120 * time.Second}
 	ran, added := 0, 0
 	for _, s := range f.Sources {
 		if id != "" && s.ID != id {
@@ -96,16 +135,23 @@ func (m *sourceManager) Refresh(ctx context.Context, id string) (string, error) 
 		ran++
 		start := time.Now()
 		s = m.resolveLocal(s)
-		res, ferr := source.Fetch(ctx, s, m.tmpDir, client)
+		res, ferr := source.Fetch(ctx, s, m.tmpDir, m.clientFor(s))
 		runAt := time.Now()
-		st := source.State{ID: s.ID, Type: s.Type, LastRun: &runAt}
+		// 状态从上一轮继承：失败时只写 LastErr，把 LastOK / Nodes / LastOKAt 留着，
+		// 页面看到的才是"数据还在，只是这轮没更新"，而不是"节点全没了"。
+		st := source.State{ID: s.ID, Type: s.Type, Direct: s.Direct, LastRun: &runAt}
+		if prev, ok := m.load(s.ID); ok {
+			st.LastOK, st.Nodes, st.LastOKAt = prev.LastOK, prev.Nodes, prev.LastOKAt
+		}
 		if ferr != nil {
+			st.LastErr = ferr.Error()
 			st.LastMsg = "拉取失败: " + ferr.Error()
 			m.set(st)
 			m.log.Error("来源拉取失败", "source", s.ID, "err", ferr)
 			continue
 		}
 		if len(res.Nodes) == 0 {
+			st.LastErr = "解析出 0 个节点"
 			st.LastMsg = "解析出 0 个节点，已保留旧数据"
 			m.set(st)
 			m.log.Warn("来源解析出 0 个节点", "source", s.ID, "files", res.Files)
@@ -113,13 +159,15 @@ func (m *sourceManager) Refresh(ctx context.Context, id string) (string, error) 
 		}
 		sum, aerr := m.pool.Apply(ctx, res.Nodes, s.ID, s.OnMissing, res.Skipped)
 		if aerr != nil {
+			st.LastErr = aerr.Error()
 			st.LastMsg = "合并失败: " + aerr.Error()
 			m.set(st)
 			m.log.Error("来源合并失败", "source", s.ID, "err", aerr)
 			continue
 		}
 		added += sum.Added
-		st.Nodes, st.LastOK = len(res.Nodes), true
+		st.Nodes, st.LastOK, st.LastOKAt = len(res.Nodes), true, &runAt
+		st.LastErr = ""
 		st.LastMsg = fmt.Sprintf("%s，耗时 %s", sum.String(), time.Since(start).Round(time.Millisecond))
 		m.set(st)
 		m.log.Info("来源刷新完成", "source", s.ID, "nodes", len(res.Nodes), "新增", sum.Added)
@@ -164,6 +212,14 @@ func (m *sourceManager) set(st source.State) {
 	m.mu.Lock()
 	m.last[st.ID] = st
 	m.mu.Unlock()
+}
+
+// load 读回上一次的状态，用于"失败时保留上次成功的结果"。
+func (m *sourceManager) load(id string) (source.State, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.last[id]
+	return st, ok
 }
 
 // ---- 周期拉取：订阅按各自的 interval 挂到统一调度器上 ----

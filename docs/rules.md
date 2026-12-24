@@ -88,8 +88,11 @@ sources:
     url: https://example.com/subscribe
     interval: 6h
     enabled: true
-    on_missing: keep           # 拉取失败时保留旧节点（keep）还是清掉（clear）
+    on_missing: keep           # 拉取失败时保留旧节点（keep）还是清掉（prune）
+    direct: false              # true = 绕过内置代理直连；不写或 false = 按内置规则分流
 ```
+
+`direct` 不是"直连还是代理"的开关：它只决定这条来源用不用内置代理规则。不勾选时和这台机器上其它流量一个口径——规则判直连的就直连，判代理的才代理。
 
 | `type` | 用途 |
 |---|---|

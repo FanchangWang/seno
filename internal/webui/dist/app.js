@@ -888,6 +888,10 @@ async function nodes() {
         <div class="help">支持 s / m / h，例如 30m、6h、12h；留空按 30m。</div>
       </div>
       <div class="field">
+        <label class="switchline"><input type="checkbox" id="src-direct" ${cur.direct ? 'checked' : ''}> 直连（绕过内置代理）</label>
+        <div class="help">不勾选时按规则分流：国内地址直连、境外地址按规则走代理；像 gitlab.com 这种规则内本就直连的地址，仍然直连。勾选后这条来源不经过代理，只从本机网络出去。</div>
+      </div>
+      <div class="field">
         <label class="switchline"><input type="checkbox" id="src-on" ${cur.enabled === false ? '' : 'checked'}> 启用（停用后不再定时拉，已有节点留在池里）</label>
       </div>`;
     openModal({
@@ -906,7 +910,10 @@ async function nodes() {
         if (!url) throw new Error('订阅地址不能为空');
         const r = await api('/api/sources', {
           method: 'POST',
-          json: { id, type, url, path: subdir, interval: every, enabled: $('#src-on').checked },
+          json: {
+            id, type, url, path: subdir, interval: every,
+            enabled: $('#src-on').checked, direct: $('#src-direct').checked,
+          },
         });
         close();
         toast(r.message || '已保存');
@@ -973,10 +980,16 @@ async function nodes() {
       <div class="table-wrap"><table>
         <colgroup><col style="width:13%"><col style="width:7%"><col style="width:24%"><col style="width:7%"><col style="width:23%"><col style="width:26%"></colgroup>
         <thead><tr><th>来源</th><th>类型</th><th>地址</th><th>间隔</th><th>上次刷新</th><th>操作</th></tr></thead>
-        <tbody>${srcCache.map((x) => `<tr>
+        <tbody>${srcCache.map((x) => {
+          // 失败只影响"这一轮"：上一轮成功的数据还在，所以显示成"本轮失败"而不是"失败"。
+          const st = x.last_err
+            ? (x.last_ok ? '<span class="tag warn">本轮失败</span>' : '<span class="tag bad">失败</span>')
+            : (x.last_ok ? '<span class="tag ok">成功</span>' : (x.last_run ? '<span class="tag bad">失败</span>' : ''));
+          return `<tr>
           <td class="mono" data-label="来源">${esc(x.id)}
             ${x.enabled ? '' : '<span class="tag">已停用</span>'}
-            ${x.last_ok ? '<span class="tag ok">成功</span>' : (x.last_run ? '<span class="tag bad">失败</span>' : '')}
+            ${x.direct ? '<span class="tag">直连</span>' : ''}
+            ${st}
           </td>
           <td data-label="类型">${esc(x.type)}</td>
           <td class="mono" data-label="地址" style="max-width:420px;overflow:hidden;text-overflow:ellipsis" title="${esc(x.url || x.path || '')}">
@@ -984,7 +997,8 @@ async function nodes() {
             ${x.type === 'archive' && x.path ? `<div class="faint small">子目录 ${esc(x.path)}</div>` : ''}</td>
           <td class="mono" data-label="间隔">${esc(x.interval || '—')}</td>
           <td data-label="上次刷新"><div class="mono">${x.last_run ? fmtClock(x.last_run) : '—'}</div>
-            <div class="faint small clamp" title="${esc(x.last_msg || '')}">${esc(x.last_msg || '')}</div></td>
+            <div class="faint small clamp" title="${esc(x.last_msg || '')}">${esc(x.last_msg || '')}</div>
+            ${x.last_ok_at ? `<div class="faint small">上次成功 ${fmtClock(x.last_ok_at)}${x.nodes ? ` · ${esc(x.nodes)} 个节点` : ''}</div>` : ''}</td>
           <td data-label="操作">
             <div class="inline nowrap">
               <button class="ghost sm" data-src="${esc(x.id)}">刷新</button>
@@ -993,8 +1007,9 @@ async function nodes() {
                 : `<button class="ghost sm" data-edit="${esc(x.id)}">编辑</button>`}
               <button class="ghost sm danger" data-del="${esc(x.id)}">删除</button>
             </div>
-            ${x.nodes ? `<div class="faint small">解析 ${esc(x.nodes)} 个</div>` : ''}</td>
-        </tr>`).join('')}</tbody></table></div>`;
+          </td>
+        </tr>`;
+        }).join('')}</tbody></table></div>`;
 
     bindSourceHead();
 

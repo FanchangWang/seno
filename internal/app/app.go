@@ -277,7 +277,12 @@ func Run(ctx context.Context, opt Options) (retErr error) {
 
 	// 热更新：保存设置/规则后立刻生效，只有监听、TUN 这类必须重建的东西才提示重启。
 	// 节点来源（订阅源）管理器：Web UI 的来源页与手动刷新都走它。
-	srcMgr := newSourceManager(rt.cfg.Path("sources/sources.yaml"), rt.cfg.Data("tmp"), rt.pool, logger)
+	//
+	// 直连拨号器单独造一个、不带项目 DNS：dialer 上的解析器是给代理出站做 fake-ip
+	// 反查用的，拿它去连"直连"的订阅地址会连到假 IP。这里只要 bypass 的绕行标记，
+	// 域名交给系统 DNS。
+	srcDirect := netx.NewDialer(bypass, 30*time.Second)
+	srcMgr := newSourceManager(rt.cfg.Path("sources/sources.yaml"), rt.cfg.Data("tmp"), rt.pool, logger, srcDirect.DialContext)
 
 	// 节点池有了新节点，存活结论就旧了：顺手把 204 那一轮提到队列前面。
 	// 不加这一下，新节点最长要等一个完整周期（10 分钟）才会出现在节点列表里。

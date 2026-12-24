@@ -4,7 +4,7 @@
 
 跟 mihomo 这类工具的本质区别：**没有人工策略组**。一条路径属于哪个集合，完全由"它能不能通过某个检测条件"决定；你写的是检测目标和检查链，不是节点名字。
 
-当前版本 **v0.2.0**，面向 1 GB 内存级的小主机（armv7 / arm64 / amd64），Windows 上可用代理端口与 TUN。许可证 GPL-3.0。
+当前版本 **v0.3.0**，面向 1 GB 内存级的小主机（armv7 / arm64 / amd64），Windows 上可用代理端口与 TUN。许可证 GPL-3.0。
 
 ## 能做什么
 
@@ -39,7 +39,7 @@ curl -fsSL https://gh-proxy.org/https://github.com/FanchangWang/seno/releases/la
 
 ```sh
 sudo sh install.sh                 # 取最新 release，按 uname -m 自动选 amd64 / arm64 / armv7
-sudo sh install.sh -v v0.2.0       # 指定版本
+sudo sh install.sh -v v0.3.0       # 指定版本
 ```
 
 脚本会：从 GitHub Release 下载对应平台二进制（直连 GitHub，不通依次换 `gh-proxy.org`、`ghproxy.net`）→ 装到 `/opt/seno` → 写 systemd unit 并启动 → 预下载 `geosite.dat` / `geoip.dat` 到 `config/data`，省掉引导页里等十几 MB。
@@ -57,7 +57,7 @@ sudo sh scripts/install.sh -b dist/seno-linux-armv7
 
 ```sh
 sudo sh install.sh                 # 升到最新
-sudo sh install.sh -v v0.2.0       # 切到指定版本（回滚也是它）
+sudo sh install.sh -v v0.3.0       # 切到指定版本（回滚也是它）
 ```
 
 **卸载**：停服务、删 unit，默认保留 `config/`；连数据一起删加 `--purge`。
@@ -100,7 +100,7 @@ curl -x http://<设备IP>:7890 https://example.com
 | 页面 | 作用 |
 |---|---|
 | 运行概览 | 节点可用性、探测目标、调度器时间轴 |
-| 节点列表 | 池里的节点、批量启停 / 立即探测；「来源」页管订阅与手动节点 |
+| 节点列表 | 池里的节点、批量启停 / 立即探测；「来源」页管订阅与手动节点（可按来源独立开关「直连」，绕过内置代理） |
 | 探测目标 | 每个目标的检查链、探测周期、通过的路径 |
 | 分流规则 | 先生效 / 后生效两段，可增删改、上下移动 |
 | 连接明细 | 实时连接、命中的规则与节点、域名绑定 |

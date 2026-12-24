@@ -6,14 +6,14 @@
 #   ./scripts/build.sh arm64        # 只编 arm64
 #   ./scripts/build.sh amd64
 #   ./scripts/build.sh win
-#   VERSION=v0.2.0 ./scripts/build.sh
+#   VERSION=v0.3.0 ./scripts/build.sh
 #
 # 产物落在仓库根目录的 dist/。纯 Go 交叉编译，不需要 cgo。
 set -e
 
 cd "$(dirname "$0")/.."
 OUT=dist
-VERSION=${VERSION:-v0.2.0}
+VERSION=${VERSION:-v0.3.0}
 LDFLAGS="-s -w -X github.com/FanchangWang/seno/internal/version.Version=$VERSION"
 
 mkdir -p "$OUT"

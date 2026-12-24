@@ -65,18 +65,20 @@ func buildAlerts(p *pool.Pool, sched *probe.Scheduler, sources func() []source.S
 
 	if sources != nil {
 		for _, s := range sources() {
-			if !s.Enabled || s.LastRun == nil || s.LastOK {
+			// 看的是"最近一轮"（LastErr），不是"有没有成功过"：上一轮成功过、
+			// 这轮 429 了，节点还在但不能当没事发生——降成"本轮失败"提示即可。
+			if !s.Enabled || s.LastRun == nil || s.LastErr == "" {
 				continue
 			}
-			msg := s.LastMsg
-			if msg == "" {
-				msg = "最近一次拉取失败"
+			title := fmt.Sprintf("来源 %s 拉取失败", s.ID)
+			detail := s.LastMsg
+			if s.LastOK {
+				title = fmt.Sprintf("来源 %s 本轮拉取失败", s.ID)
+				detail = fmt.Sprintf("仍在用上次拉到的数据（%d 个节点）：%s", s.Nodes, s.LastErr)
+			} else if detail == "" {
+				detail = "最近一次拉取失败"
 			}
-			out = append(out, api.Alert{
-				Level:  "warn",
-				Title:  fmt.Sprintf("来源 %s 拉取失败", s.ID),
-				Detail: msg,
-			})
+			out = append(out, api.Alert{Level: "warn", Title: title, Detail: detail})
 		}
 	}
 	return out

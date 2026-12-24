@@ -29,6 +29,8 @@ type sourceBody struct {
 	Interval  config.Duration `json:"interval"`
 	Enabled   *bool           `json:"enabled"`
 	OnMissing string          `json:"on_missing"`
+	// Direct 是"绕过内置代理直连"；不传等于 false，也就是按内置规则分流。
+	Direct bool `json:"direct"`
 }
 
 // Alert 是页面顶部横幅的一条。Level 只有 bad / warn：
@@ -123,7 +125,7 @@ func (s *Server) handleSourceSave(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := s.d.SaveSource(r.Context(), source.Source{
 		ID: b.ID, Type: b.Type, URL: strings.TrimSpace(b.URL), Path: strings.TrimSpace(b.Path),
-		Interval: b.Interval, Enabled: enabled, OnMissing: b.OnMissing,
+		Interval: b.Interval, Enabled: enabled, OnMissing: b.OnMissing, Direct: b.Direct,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())

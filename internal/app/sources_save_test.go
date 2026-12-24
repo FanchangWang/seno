@@ -38,7 +38,7 @@ sources:
 		t.Fatal(err)
 	}
 
-	m := newSourceManager(p, filepath.Join(cfg, "tmp"), nil, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	m := newSourceManager(p, filepath.Join(cfg, "tmp"), nil, slog.New(slog.NewTextHandler(os.Stderr, nil)), nil)
 	// 模拟面板提交：只带表单里有的字段，没有 dialects。
 	if _, err := m.SaveSource(context.Background(), source.Source{
 		ID:       "ipupdate",
