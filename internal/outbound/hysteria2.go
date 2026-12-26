@@ -66,15 +66,17 @@ func (h *hysteria2) Close() error {
 
 func (h *hysteria2) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.client == nil {
 		c, err := h.connect()
 		if err != nil {
+			h.mu.Unlock()
 			return nil, err
 		}
 		h.client = c
 	}
-	return h.client.TCP(addr)
+	client := h.client
+	h.mu.Unlock()
+	return client.TCP(addr)
 }
 
 func (h *hysteria2) auth() string {
@@ -101,7 +103,14 @@ func (h *hysteria2) insecure() bool {
 	return h.n.Insecure || (h.n.TLS != nil && h.n.TLS.Insecure)
 }
 
+// connect 构造可重连客户端：QUIC 连接被空闲回收后，下一次 TCP 会自动重建，
+// 不必等 runtime 淘汰缓存出站。lazy=true 让首次拨号才做 DNS 解析与握手。
 func (h *hysteria2) connect() (hyclient.Client, error) {
+	return hyclient.NewReconnectableClient(h.buildConfig, nil, true)
+}
+
+// buildConfig 每次（重）连前调用：域名节点在这里重新解析，避免缓存旧 IP。
+func (h *hysteria2) buildConfig() (*hyclient.Config, error) {
 	addr := &net.UDPAddr{IP: net.ParseIP(h.n.Server), Port: h.n.Port}
 	if addr.IP == nil {
 		// 域名：交给 netx 的自建解析，避免依赖系统 DNS 的劫持。
@@ -131,11 +140,7 @@ func (h *hysteria2) connect() (hyclient.Client, error) {
 		}
 		cfg.CongestionConfig = hyclient.CongestionConfig{Type: "brutal"}
 	}
-	c, _, err := hyclient.NewClient(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
+	return cfg, nil
 }
 
 // hyConnFactory 给官方客户端提供 UDP socket，可在其上叠加 salamander 混淆。

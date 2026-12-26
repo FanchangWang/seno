@@ -66,6 +66,9 @@ type Server struct {
 	mu    sync.Mutex
 	brk   map[string]*breaker
 	cache map[string]cachedOutbound
+	// kickAt 记录每个目标最近一次程序自发 Kick 探测的时间，用于节流，
+	// 避免熔断期间每个失败请求都把探测队列提前。
+	kickAt map[string]time.Time
 	// sticky 是"注册域 → 节点"的粘性绑定（阶段六）。
 	// 同一站点的多个域名各占一个节点，站点整体就能用上好几条线路；
 	// 同一个域名则始终落在同一条线上，不会因为一次选路抖动就换出口。
@@ -111,6 +114,7 @@ func New(cfg *config.Config, p *pool.Pool, dial *netx.Dialer, log *slog.Logger, 
 		pool: p, dial: dial, log: log, probeC: cfg.Probe,
 		engine: engine, prober: prober,
 		brk: map[string]*breaker{}, cache: map[string]cachedOutbound{},
+		kickAt: map[string]time.Time{},
 		sticky: map[string]stickyEntry{},
 		usedAt: map[string]time.Time{},
 		routes: newRouteLog(),
@@ -373,6 +377,16 @@ func (s *Server) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 		}
 		attempted++
 		c, err := o.DialContext(ctx, network, addr)
+		if err != nil && ctx.Err() == nil {
+			// 缓存的长连接出站可能已被对端或中间网络回收（如 hy2 的 QUIC
+			// 空闲超时），这种对象不会自愈：淘汰后当场重建再试一次，
+			// 免得用户的第一个请求直接失败、还要等下一次重试。
+			// 客户端自己取消的请求不算线路故障，不能顺手淘汰健康缓存。
+			s.evictOutbound(n.ID)
+			if o2, e2 := s.outboundFor(n); e2 == nil {
+				c, err = o2.DialContext(ctx, network, addr)
+			}
+		}
 		if err == nil {
 			s.recordSuccess(n.ID)
 			s.hit(RouteHit{
@@ -447,9 +461,42 @@ func (s *Server) candidates(target string) []*model.Node {
 	if stale || len(out) == 0 {
 		// 结论过期或当前一个候选都没有，尽快安排下一轮探测。
 		// 用 Kick 而不是 Trigger：这是程序自己发起、用户没点"立即探测"，时间轴不能标成手动。
-		s.prober.Kick(target)
+		s.kickSoon(target)
 	}
 	return out
+}
+
+// kickMinInterval 限制程序自发 Kick 的最小间隔。
+// 熔断打开后候选会持续为空，而每个失败请求都会走到这里；不节流会把
+// 30 分钟一轮的探测拉成连续风暴，还会让"探测通过→解除熔断→再失败"振荡更快。
+const kickMinInterval = 60 * time.Second
+
+// kickSoon 按目标节流地触发一次探测插队；用户手动 Trigger 不受此限制。
+func (s *Server) kickSoon(target string) {
+	now := time.Now()
+	s.mu.Lock()
+	if last, ok := s.kickAt[target]; ok && now.Sub(last) < kickMinInterval {
+		s.mu.Unlock()
+		return
+	}
+	s.kickAt[target] = now
+	s.mu.Unlock()
+	s.prober.Kick(target)
+}
+
+// evictOutbound 关闭并删除节点的缓存出站。
+// 真实拨号失败时调用：长连接型协议的底层连接可能已被回收，缓存对象不会自愈，
+// 留着只会让后续请求继续瞬时失败（探测每轮新建出站，反而看不出这个问题）。
+func (s *Server) evictOutbound(id string) {
+	s.mu.Lock()
+	ce, ok := s.cache[id]
+	if ok {
+		delete(s.cache, id)
+	}
+	s.mu.Unlock()
+	if ok && ce.o != nil {
+		_ = ce.o.Close()
+	}
 }
 
 // stickyEntry 记录某个注册域当前绑定的节点。
@@ -681,9 +728,16 @@ func (s *Server) UnbindAll() int {
 	return n
 }
 
-// DropNode 删除所有指向该节点的绑定（节点被采集清理、或在存活层被判死时调用）。
+// DropNode 删除所有指向该节点的绑定（节点被采集清理、停用、或在存活层被判死时调用），
+// 同时淘汰它的缓存出站与熔断状态：节点已经不可用或被停用，这些运行时状态没有保留价值。
 func (s *Server) DropNode(nodeID string) int {
-	return s.dropBindings(func(e stickyEntry) bool { return e.node == nodeID })
+	n := s.dropBindings(func(e stickyEntry) bool { return e.node == nodeID })
+	s.evictOutbound(nodeID)
+	s.mu.Lock()
+	delete(s.brk, nodeID)
+	delete(s.usedAt, nodeID)
+	s.mu.Unlock()
+	return n
 }
 
 // DropTargetNodes 删除"某个目标本轮不再通过"的节点的绑定。

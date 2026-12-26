@@ -6,10 +6,10 @@ package version
 
 // Version 是当前发布版本。发布构建用
 //
-//	-ldflags "-X github.com/FanchangWang/seno/internal/version.Version=v0.3.1"
+//	-ldflags "-X github.com/FanchangWang/seno/internal/version.Version=v0.3.2"
 //
 // 覆盖；不传时就是仓库里的这个值，所以从源码直接编译也不会显示 develop。
-var Version = "v0.3.1"
+var Version = "v0.3.2"
 
 // UA 是普通 HTTP 客户端（订阅拉取、节点导入、geo 下载）的 User-Agent。
 func UA() string { return "seno/" + Version }

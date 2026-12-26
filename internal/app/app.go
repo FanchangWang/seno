@@ -347,6 +347,7 @@ func Run(ctx context.Context, opt Options) (retErr error) {
 		Traffic:      proxySrv.Traffic,
 		Bindings:     proxySrv.Bindings,
 		Unbind:       proxySrv.Unbind,
+		DropNode:     proxySrv.DropNode,
 		ConfigPath:   opt.ConfigPath,
 		Cfg:          rt.cfg,
 		RulesPath:    rt.cfg.Path("rules/rules.yaml"),

@@ -60,6 +60,8 @@ type Deps struct {
 	// Bindings / Unbind 供"域名 → 节点"绑定列表使用：看得见、能手动松手。
 	Bindings func() []runtime.Binding
 	Unbind   func(domain string) bool
+	// DropNode 清理节点的域名绑定、缓存出站与熔断（停用/删除节点时调用）。
+	DropNode func(id string) int
 
 	// 以下字段供二期 Web UI 的读写页使用。
 	ConfigPath   string
@@ -407,14 +409,15 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	// passed 是"至少有一个目标通过的节点数"，与节点页的"通过 N"同一个口径；
 	// 概览原来只给 enabled/total，看起来像全部可用，和节点页的 4 个对不上。
-	// 只统计"此刻仍在池里"的节点：探测结论会跨重启恢复，源删了节点或换了源之后，
-	// 结论里仍留着已不存在的 NodeID，直接数会让概览出现"通过 7 / 总数 0"这种自相矛盾。
+	// 只统计"此刻仍启用且在池里"的节点：探测结论会跨重启恢复，源删了节点、
+	// 节点被停用或换了源之后，结论里仍留着旧 NodeID，直接数会让概览出现
+	// "通过 7 / 总数 0"这种自相矛盾。
 	passedNodes := 0
 	if s.d.Prober != nil {
 		var live map[string]struct{}
 		if s.d.Pool != nil {
 			live = make(map[string]struct{}, total)
-			for _, n := range s.d.Pool.List() {
+			for _, n := range s.d.Pool.Active() {
 				live[n.ID] = struct{}{}
 			}
 		}
@@ -923,6 +926,33 @@ func bestTTFB(paths []nodePath) int64 {
 	return best
 }
 
+// setNodeEnabled 切换节点启用状态并联动清理运行时状态：
+// 停用立刻移除各目标的探测结论、域名绑定、缓存出站与熔断，否则目标页在整轮
+// 重探前仍显示该节点、真实流量也可能继续打到缓存连接上；重新启用则安排一次
+// 存活探测，不必等完整周期。
+func (s *Server) setNodeEnabled(ctx context.Context, id string, on bool) error {
+	if s.d.Pool != nil {
+		if err := s.d.Pool.SetEnabled(ctx, id, on); err != nil {
+			return err
+		}
+	} else if s.d.Store != nil {
+		if err := s.d.Store.SetNodeEnabled(ctx, id, on); err != nil {
+			return err
+		}
+	}
+	if !on {
+		if s.d.Prober != nil {
+			s.d.Prober.RemoveNode(id)
+		}
+		if s.d.DropNode != nil {
+			s.d.DropNode(id)
+		}
+	} else if s.d.Prober != nil {
+		s.d.Prober.Nudge(rule.DefaultTarget)
+	}
+	return nil
+}
+
 func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
@@ -936,12 +966,7 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "缺少 enabled 字段")
 		return
 	}
-	if s.d.Pool != nil {
-		if err := s.d.Pool.SetEnabled(r.Context(), id, *body.Enabled); err != nil {
-			writeErr(w, http.StatusNotFound, err.Error())
-			return
-		}
-	} else if err := s.d.Store.SetNodeEnabled(r.Context(), id, *body.Enabled); err != nil {
+	if err := s.setNodeEnabled(r.Context(), id, *body.Enabled); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}

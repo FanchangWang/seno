@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -262,5 +263,89 @@ func TestDialRetrySkipsDeadNode(t *testing.T) {
 	}
 	if string(buf) != "ok" {
 		t.Fatalf("回显不一致: %q", buf)
+	}
+}
+
+// fakeStaleOutbound 模拟缓存里已失效的长连接出站：第一次拨号必失败，
+// 并记录是否被 Close（淘汰）。
+type fakeStaleOutbound struct {
+	dialErr error
+	closed  bool
+}
+
+func (f *fakeStaleOutbound) DialContext(context.Context, string, string) (net.Conn, error) {
+	return nil, f.dialErr
+}
+func (f *fakeStaleOutbound) SupportsUDP() bool { return false }
+func (f *fakeStaleOutbound) Close() error      { f.closed = true; return nil }
+
+// TestDialEvictsStaleOutboundAndRetries 验证：缓存出站拨号失败时立即淘汰，
+// 并用新出站当场重试成功（对应 hy2 QUIC 空闲断开后探测通过、真实流量全失败的故障）。
+func TestDialEvictsStaleOutboundAndRetries(t *testing.T) {
+	up, closeUp := miniSocks5(t)
+	defer closeUp()
+	target := echo(t)
+	s := buildServer(t, []model.Node{socks5Node(up)}, probeTarget(t))
+
+	nodes := s.pool.Active()
+	if len(nodes) != 1 {
+		t.Fatalf("应有 1 个节点，实际 %d", len(nodes))
+	}
+	stale := &fakeStaleOutbound{dialErr: errors.New("connection closed: timeout: no recent network activity")}
+	s.mu.Lock()
+	s.cache[nodes[0].ID] = cachedOutbound{o: stale, node: nodes[0]}
+	s.mu.Unlock()
+
+	c, err := s.Dial(context.Background(), "tcp", target)
+	if err != nil {
+		t.Fatalf("淘汰失效缓存并用新出站重试后应成功: %v", err)
+	}
+	defer c.Close()
+	if !stale.closed {
+		t.Fatal("拨号失败的缓存出站应被关闭并淘汰")
+	}
+
+	c.Write([]byte("ping"))
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(c, buf); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != "ping" {
+		t.Fatalf("回显不一致: %q", buf)
+	}
+}
+
+// TestKickSoonThrottled 验证程序自发 Kick 有最小间隔，窗口内不重复触发。
+func TestKickSoonThrottled(t *testing.T) {
+	up, closeUp := miniSocks5(t)
+	defer closeUp()
+	s := buildServer(t, []model.Node{socks5Node(up)}, probeTarget(t))
+
+	s.kickSoon("default")
+	s.mu.Lock()
+	first := s.kickAt["default"]
+	s.mu.Unlock()
+	if first.IsZero() {
+		t.Fatal("首次 Kick 应记录时间")
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	s.kickSoon("default")
+	s.mu.Lock()
+	second := s.kickAt["default"]
+	s.mu.Unlock()
+	if !second.Equal(first) {
+		t.Fatal("节流窗口内不应重复记录 Kick 时间")
+	}
+
+	s.mu.Lock()
+	s.kickAt["default"] = time.Now().Add(-kickMinInterval - time.Second)
+	s.mu.Unlock()
+	s.kickSoon("default")
+	s.mu.Lock()
+	third := s.kickAt["default"]
+	s.mu.Unlock()
+	if !third.After(first) {
+		t.Fatal("超过最小间隔后应允许再次 Kick")
 	}
 }

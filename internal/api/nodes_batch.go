@@ -53,13 +53,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		ok, fail := 0, 0
 		var firstErr string
 		for _, id := range b.IDs {
-			var err error
-			if s.d.Pool != nil {
-				err = s.d.Pool.SetEnabled(r.Context(), id, on)
-			} else if s.d.Store != nil {
-				err = s.d.Store.SetNodeEnabled(r.Context(), id, on)
-			}
-			if err != nil {
+			if err := s.setNodeEnabled(r.Context(), id, on); err != nil {
 				fail++
 				if firstErr == "" {
 					firstErr = err.Error()

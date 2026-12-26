@@ -1207,6 +1207,44 @@ func (s *Scheduler) Denied(target string) map[string]bool {
 
 // Ordered 返回目标上通过的路径（已排序）。
 // 超过 stale_after 的结果仍保留，但排在新鲜结果之后并标记 stale。
+// nodeActive 判断节点此刻是否还能参与展示与选路：池里不存在、被停用或被标记 orphan
+// 都算失效。探测结论会持久化并在重启后恢复，停用/删除后到下一轮探测之间，
+// 内存与库里的旧结论仍在，所有读结论的出口都用它兜底过滤。
+func (s *Scheduler) nodeActive(id string) bool {
+	if s.pool == nil {
+		return true
+	}
+	n, ok := s.pool.Get(id)
+	if !ok {
+		return false
+	}
+	if n.Status == "orphan" {
+		return false
+	}
+	return n.Enabled == nil || *n.Enabled
+}
+
+// RemoveNode 在节点被停用或删除时清掉它在所有目标上的内存结论、排序与判死计数，
+// 让目标页立刻不再显示该节点；持久化结论会在下一轮探测保存时被覆盖，
+// 即使重启前没来得及覆盖，Ordered/Snapshot 也会按节点池状态兜底过滤。
+func (s *Scheduler) RemoveNode(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.results {
+		delete(m, id)
+	}
+	for name, order := range s.order {
+		kept := order[:0]
+		for _, r := range order {
+			if r.NodeID != id {
+				kept = append(kept, r)
+			}
+		}
+		s.order[name] = kept
+	}
+	delete(s.deadRounds, id)
+}
+
 func (s *Scheduler) Ordered(target string) []*Result {
 	s.mu.RLock()
 	list := append([]*Result(nil), s.order[target]...)
@@ -1223,6 +1261,11 @@ func (s *Scheduler) Ordered(target string) []*Result {
 	fresh := make([]*Result, 0, len(list))
 	old := make([]*Result, 0)
 	for _, r := range list {
+		// 停用或已从池里消失的节点不再出现在任何目标的通过路径里。
+		// 结论会跨重启恢复，不能只靠下一轮探测覆盖。
+		if !s.nodeActive(r.NodeID) {
+			continue
+		}
 		// 不能原地改共享的 Result：多个请求会并发调用 Ordered，写 Stale 会数据竞争。
 		at := r.At
 		if validatedAt.After(at) {
@@ -1255,12 +1298,24 @@ func (s *Scheduler) Stats(target string) (total, pass int, last time.Time, errMs
 
 // Snapshot 汇总所有目标的通过数，供 status 展示。
 func (s *Scheduler) Snapshot() map[string]TargetStat {
-	out := map[string]TargetStat{}
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	raw := make(map[string]map[string]*Result, len(s.results))
+	last := make(map[string]time.Time, len(s.lastRun))
 	for name, m := range s.results {
-		st := TargetStat{Total: len(m), Last: s.lastRun[name]}
-		for _, r := range m {
+		raw[name] = m
+		last[name] = s.lastRun[name]
+	}
+	s.mu.RUnlock()
+
+	out := map[string]TargetStat{}
+	for name, m := range raw {
+		st := TargetStat{Last: last[name]}
+		for id, r := range m {
+			// 与 Ordered 同一口径：停用/消失的节点不计入目标摘要。
+			if !s.nodeActive(id) {
+				continue
+			}
+			st.Total++
 			if r.Pass() {
 				st.Pass++
 			}

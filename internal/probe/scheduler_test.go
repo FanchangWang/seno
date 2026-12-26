@@ -217,6 +217,77 @@ targets:
 	}
 }
 
+// TestDisabledNodeHiddenFromResults 验证停用节点后，即使下一轮探测还没跑，
+// Ordered 与 Snapshot 也立刻不再返回它（目标页"通过的路径"残留的回归测试）。
+func TestDisabledNodeHiddenFromResults(t *testing.T) {
+	url, port := okServer(t)
+	up := socks5WithPorts(t, map[int]bool{port: true})
+	n := socks5NodeOf(up)
+	s := buildSched(t, []model.Node{n}, fmt.Sprintf(`version: 1
+targets:
+  - name: default
+    builtin: true
+    url: %q
+    expect_status: 2xx
+`, url))
+
+	if got := s.RunOnce(context.Background(), "default"); got != 1 {
+		t.Fatalf("应探测 1 条路径，实际 %d", got)
+	}
+	if len(s.Ordered("default")) != 1 {
+		t.Fatal("停用前应在通过列表中")
+	}
+	if err := s.pool.SetEnabled(context.Background(), n.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if ord := s.Ordered("default"); len(ord) != 0 {
+		t.Fatalf("停用后 Ordered 不应再返回该节点，实际 %d 条", len(ord))
+	}
+	st := s.Snapshot()["default"]
+	if st.Pass != 0 || st.Total != 0 {
+		t.Fatalf("停用后目标摘要应清零，实际 %+v", st)
+	}
+}
+
+// TestRemoveNodeClearsResults 验证停用/删除时内存结论、排序与判死计数被同步清掉。
+func TestRemoveNodeClearsResults(t *testing.T) {
+	n := socks5NodeOf("127.0.0.1:1")
+	tg := buildTargets(t, `version: 1
+targets:
+  - name: default
+    builtin: true
+    url: http://127.0.0.1:1/
+`)
+	s := newSched(t, []model.Node{n}, func() map[string]*rule.Target { return tg })
+
+	now := time.Now()
+	s.mu.Lock()
+	s.results["default"] = map[string]*Result{
+		n.ID: {NodeID: n.ID, Target: "default", Status: Pass, At: now},
+	}
+	s.order["default"] = []*Result{
+		{NodeID: n.ID, Target: "default", Status: Pass, At: now},
+	}
+	s.deadRounds[n.ID] = 2
+	s.mu.Unlock()
+
+	s.RemoveNode(n.ID)
+
+	if r := s.Result("default", n.ID); r != nil {
+		t.Fatalf("结论应被删除，仍有 %+v", r)
+	}
+	if len(s.Ordered("default")) != 0 {
+		t.Fatal("排序应被清空")
+	}
+	s.mu.RLock()
+	_, dead := s.deadRounds[n.ID]
+	s.mu.RUnlock()
+	if dead {
+		t.Fatal("判死计数应被删除")
+	}
+}
+
 // TestSelectNodesKeepsOwnHistory 固定住候选集的一条边界：
 // 业务目标自己的上一轮通过结论，不能因为 default 这轮抖动（超时/被站点风控）
 // 就被摘出候选，否则面板上会突然少掉一个"明明能用"的节点。
